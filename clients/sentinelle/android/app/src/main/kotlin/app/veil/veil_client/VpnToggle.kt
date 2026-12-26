@@ -32,6 +32,8 @@ object VpnToggle {
     private const val PREFS = "FlutterSharedPreferences"
     private const val KEY_CONFIG = "flutter.last_vpn_config"
     private const val KEY_REMARK = "flutter.last_vpn_remark"
+    private const val KEY_BLOCKED = "flutter.last_vpn_blocked_apps"
+    private const val KEY_ALLOWED = "flutter.last_vpn_allowed_apps"
     private const val KEY_PROXY_ONLY = "flutter.last_vpn_proxy_only"
 
     /** Broadcast the widget listens for so it can repaint. */
@@ -301,6 +303,18 @@ object VpnToggle {
         scheduleSettleChecks(context)
     }
 
+    private fun savedApps(
+        prefs: android.content.SharedPreferences,
+        key: String
+    ): ArrayList<String>? = try {
+        val json = org.json.JSONArray(prefs.getString(key, null) ?: "[]")
+        val apps = ArrayList<String>()
+        for (i in 0 until json.length()) apps.add(json.getString(i))
+        if (apps.isEmpty()) null else apps
+    } catch (e: org.json.JSONException) {
+        null
+    }
+
     fun start(context: Context): Boolean {
         val config = savedConfig(context) ?: return false
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -330,7 +344,12 @@ object VpnToggle {
             if (proxyOnly) AppConfigs.V2RAY_CONNECTION_MODES.PROXY_ONLY
             else AppConfigs.V2RAY_CONNECTION_MODES.VPN_TUN
         )
-        V2rayController.StartV2ray(context, remark, config, null, null)
+        // The per-app choice has to come along, or a tunnel started from here
+        // would carry every app on the phone whatever the user picked.
+        V2rayController.StartV2ray(
+            context, remark, config,
+            savedApps(prefs, KEY_BLOCKED), savedApps(prefs, KEY_ALLOWED), null
+        )
         notifyStateChanged(context)
         scheduleSettleChecks(context)
         return true

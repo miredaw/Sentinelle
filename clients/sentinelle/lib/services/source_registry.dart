@@ -8,6 +8,7 @@ import 'api.dart';
 import 'share_link.dart';
 import 'storage.dart';
 import 'subscription_service.dart';
+import 'vpn/exit_lookup.dart';
 
 /// Owns every place locations come from and presents them as one list.
 ///
@@ -21,6 +22,10 @@ class SourceRegistry {
       : _subs = subscriptions ?? SubscriptionService();
 
   final SubscriptionService _subs;
+
+  /// Whether requests are going through a tunnel right now. The panel then sees
+  /// the tunnel's exit, which is no answer to where the user is.
+  bool Function() tunnelled = () => false;
 
   final List<LocationSource> _sources = [];
   final Map<String, List<ServerConfig>> _servers = {};
@@ -103,7 +108,7 @@ class SourceRegistry {
       country: geo?.country ?? s.country,
       lat: geo?.lat ?? s.lat,
       lon: geo?.lon ?? s.lon,
-      geoIsManual: geo != null,
+      geoIsManual: geo != null && !geo.measured,
     );
   }
 
@@ -115,6 +120,36 @@ class SourceRegistry {
   Future<void> setGeo(String uid, GeoOverride? geo) async {
     await Storage.I.setGeoOverride(uid, geo);
     _geo = Storage.I.geoOverrides;
+  }
+
+  /// Puts a server where its exit turned out to be.
+  ///
+  /// For configs that came without a place, or with one guessed from a name. A
+  /// panel account's country and a place the user chose are left as they are.
+  Future<bool> setMeasuredGeo(ServerConfig server, ExitInfo exit) async {
+    final now = _geo[server.uid];
+    final fromPanel = _sources.any((s) =>
+        s.kind == SourceKind.account &&
+        (_servers[s.id] ?? const []).any((x) => x.uid == server.uid));
+    if (exit.country.isEmpty ||
+        (now != null && !now.measured) ||
+        (now == null && fromPanel && server.country.isNotEmpty)) {
+      return false;
+    }
+    if (now?.country == exit.country &&
+        now?.lat == exit.lat &&
+        now?.lon == exit.lon) {
+      return false;
+    }
+    await setGeo(
+        server.uid,
+        GeoOverride(
+          country: exit.country,
+          lat: exit.lat,
+          lon: exit.lon,
+          measured: true,
+        ));
+    return true;
   }
 
   // ── Load ───────────────────────────────────────────────────────────────────
@@ -201,13 +236,19 @@ class SourceRegistry {
   /// to the same origin instead of probing again.
   String lastResolvedUrl = '';
 
+  /// Set when [addAccount] stopped because the panel only answers on plain
+  /// http and nobody has agreed to that yet. Holds the address in question.
+  String? plaintextPanel;
+
   /// Signs into a panel and adds it. Returns null on success, an error message
   /// otherwise.
   Future<String?> addAccount(
     String baseUrl,
     String username,
-    String password,
-  ) async {
+    String password, {
+    bool allowPlaintext = false,
+  }) async {
+    plaintextPanel = null;
     // Checked before the round-trip: a build that forbids cleartext should say
     // so immediately rather than spend a timeout failing to reach a scheme it
     // was never going to use.
@@ -217,10 +258,18 @@ class SourceRegistry {
     final url = await PanelApi.resolveBaseUrl(baseUrl);
     lastResolvedUrl = url;
     lastAuthFailure = null;
+
+    if (!allowPlaintext && PanelApi.isPlaintext(url)) {
+      plaintextPanel = url;
+      return 'This panel has no encrypted (https) address. Your username and '
+          'password were not sent.';
+    }
+
     final id = newSourceId(SourceKind.account);
     final api = PanelApi(baseUrl: url, sourceId: id);
 
     try {
+      final direct = !tunnelled();
       final res = await api.login(username.trim(), password);
       if (_sources.any((s) =>
           s.kind == SourceKind.account &&
@@ -241,7 +290,7 @@ class SourceRegistry {
       );
       _sources.add(source);
       _apis[id] = api;
-      _absorbSession(id, res.session);
+      _absorbSession(id, res.session, direct: direct);
       await _persist();
       lastResolvedUrl = api.baseUrl;
       return null;
@@ -413,7 +462,8 @@ class SourceRegistry {
       api = _apis[source.id]!;
     }
     try {
-      _absorbSession(source.id, await api.session());
+      final direct = !tunnelled();
+      _absorbSession(source.id, await api.session(), direct: direct);
       _replace(source.id,
           (s) => s.copyWith(error: null, lastRefresh: DateTime.now()));
       if (api.baseUrl != source.baseUrl) {
@@ -437,13 +487,14 @@ class SourceRegistry {
     final api = _apis[source.id];
     if (api == null) return false;
     try {
+      final direct = !tunnelled();
       final res = await api.login(source.username, source.password);
       _replace(
         source.id,
         (s) => s.copyWith(
             token: res.token, error: null, lastRefresh: DateTime.now()),
       );
-      _absorbSession(source.id, res.session);
+      _absorbSession(source.id, res.session, direct: direct);
       return true;
     } on ApiException {
       return false;
@@ -468,11 +519,18 @@ class SourceRegistry {
     );
   }
 
-  void _absorbSession(String sourceId, ClientSession session) {
+  void _absorbSession(String sourceId, ClientSession session,
+      {required bool direct}) {
     _servers[sourceId] = session.servers;
     _profiles[sourceId] = session.profile;
     _blocked[sourceId] = session.blockedReason;
-    if (!session.origin.isEmpty) _origins[sourceId] = session.origin;
+    // Both ends of the request have to have been outside a tunnel: one may have
+    // come up while the panel was answering.
+    if (session.origin.isEmpty || !direct || tunnelled()) return;
+    _origins[sourceId] = session.origin;
+    if (session.origin.country.isNotEmpty) {
+      unawaited(Storage.I.setHomeCountry(session.origin.country));
+    }
   }
 
   /// Records a heartbeat's fresher profile without a full session fetch.

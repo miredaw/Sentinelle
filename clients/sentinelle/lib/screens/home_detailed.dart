@@ -1,3 +1,6 @@
+import 'dart:io' show Platform;
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
@@ -7,11 +10,81 @@ import '../services/vpn/vpn_engine.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/connection_details.dart';
+import '../widgets/earth/earth_view.dart';
 import '../widgets/error_panel.dart';
 import '../widgets/map/map_canvas.dart';
 import '../widgets/map/server_nodes.dart';
 import '../widgets/update_banner.dart';
 import 'locations_screen.dart' show pingColour;
+
+ArcState _arcOf(AppState state, ServerConfig? server) => server == null
+    ? ArcState.none
+    : state.isConnected
+        ? ArcState.connected
+        : state.isBusyConnecting
+            ? ArcState.connecting
+            : ArcState.selected;
+
+Future<void> _pick(AppState state, Object id) async {
+  for (final s in state.servers) {
+    if (s.id == id) return state.selectServer(s);
+  }
+}
+
+/// The Earth with this account's servers on it.
+///
+/// On a computer the shell lays it across the whole window, behind the
+/// [sidebar] and the page; on a phone it takes the map's place.
+class HomeEarth extends StatelessWidget {
+  const HomeEarth({super.key, required this.state, this.sidebar});
+
+  final AppState state;
+
+  /// Width of the menu over its left edge. Null on a phone.
+  final double? sidebar;
+
+  /// On a phone, the part of [page] its cards leave free. Known only once they
+  /// have been laid out.
+  static final gap = ValueNotifier<Rect?>(null);
+  static final page = GlobalKey();
+
+  @override
+  Widget build(BuildContext context) {
+    final server = state.activeServer ?? state.selectedServer;
+    final side = sidebar;
+    Widget view({double left = 0, double top = 0, double bottom = 0}) =>
+        EarthView(
+          nodes: buildNodes(state.servers, pings: state.pings),
+          home: countryCentroid[state.origin.country] ?? homeFromClock(),
+          selectedId: server?.id,
+          onSelect: (id) => _pick(state, id),
+          arc: _arcOf(state, server),
+          inset: EdgeInsets.only(left: left),
+          top: top,
+          bottom: bottom,
+        );
+    if (side == null) {
+      return LayoutBuilder(
+        builder: (context, box) => ValueListenableBuilder(
+          valueListenable: gap,
+          builder: (context, r, _) => r == null
+              ? view()
+              : view(top: r.top, bottom: box.maxHeight - r.bottom),
+        ),
+      );
+    }
+    // Slides with the menu as it folds.
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: side),
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      // The view switch and the status bar above, the panels below.
+      builder: (context, left, _) =>
+          view(left: left, top: 124, bottom: 285),
+    );
+  }
+}
 
 /// The detailed connect page: a live map with the route drawn on it, the
 /// session summary across the top, and the security panel.
@@ -23,10 +96,14 @@ class DetailedHome extends StatelessWidget {
     super.key,
     required this.state,
     required this.onPickServer,
+    this.overEarth = false,
   });
 
   final AppState state;
   final VoidCallback onPickServer;
+
+  /// The Earth is already behind this page.
+  final bool overEarth;
 
   @override
   Widget build(BuildContext context) {
@@ -41,25 +118,17 @@ class DetailedHome extends StatelessWidget {
   Widget _map(BuildContext context, {required bool cover}) {
     final server = _server;
     final nodes = buildNodes(state.servers, pings: state.pings);
-    final home = state.origin.country.isEmpty
-        ? null
-        : countryCentroid[state.origin.country];
+    final home =
+        countryCentroid[state.origin.country] ?? homeFromClock();
 
     return MapCanvas(
       nodes: nodes,
       home: home,
       selectedId: server?.id,
-      onSelect: (id) async {
-        final s = state.servers.firstWhere((x) => x.id == id);
-        await state.selectServer(s);
-      },
-      arc: server == null
-          ? ArcState.none
-          : state.isConnected
-              ? ArcState.connected
-              : state.isBusyConnecting
-                  ? ArcState.connecting
-                  : ArcState.selected,
+      onSelect: (id) => _pick(state, id),
+      arc: _arcOf(state, server),
+      followConnection: !cover,
+      focusY: 0.42,
       showLabels: !cover,
       interactive: !cover,
       showZoomControls: false,
@@ -75,7 +144,7 @@ class DetailedHome extends StatelessWidget {
       // a cover fit takes its scale from the aspect ratio, which is not a
       // property of the account. See [NaturalEarth.fitPoints].
       fitPoints: cover
-          ? [?home, ?(server == null ? null : serverCoords(server))]
+          ? [home, ?(server == null ? null : serverCoords(server))]
           : const [],
     );
   }
@@ -83,12 +152,21 @@ class DetailedHome extends StatelessWidget {
   // ── Desktop / wide ─────────────────────────────────────────────────────────
 
   Widget _wide(BuildContext context) {
+    return LayoutBuilder(builder: _stage);
+  }
+
+  Widget _stage(BuildContext context, BoxConstraints box) {
+    final flags = overEarth && state.servers.length > 1
+        ? _QuickServers(state: state, current: _server, onMore: onPickServer)
+        : null;
+    // Between the two panels when there is room, above the right one when not.
+    final roomy = box.maxWidth >= 1010;
     return Stack(
       children: [
         // The map runs the full height of the stage and everything else floats
         // over it. Reserving a band for the status bar cost the map ~60px of
         // height for no reason — the bar is translucent and sits on top.
-        Positioned.fill(
+        if (!overEarth) Positioned.fill(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
             child: ClipRRect(
@@ -105,7 +183,7 @@ class DetailedHome extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              _StatusBar(state: state, server: _server),
+              _StatusBar(state: state, server: _server, glass: overEarth),
               if (UpdateBanner.visibleFor(state)) ...[
                 const SizedBox(height: 8),
                 UpdateBanner(state: state),
@@ -123,12 +201,32 @@ class DetailedHome extends StatelessWidget {
         Positioned(
           left: 30,
           bottom: 30,
-          child: SizedBox(width: 330, child: _ServerCard(state: state, server: _server, onTap: onPickServer)),
+          child: SizedBox(width: 330, child: _ServerCard(state: state, server: _server, onTap: onPickServer, glass: overEarth)),
         ),
+        if (flags != null && roomy)
+          Positioned(
+            left: 360,
+            right: 330,
+            bottom: 30,
+            child: Center(child: flags),
+          ),
         Positioned(
           right: 30,
           bottom: 30,
-          child: SizedBox(width: 300, child: _SecurityPanel(state: state)),
+          child: SizedBox(
+            width: 300,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                if (flags != null && !roomy) ...[
+                  flags,
+                  const SizedBox(height: 10),
+                ],
+                _SecurityPanel(state: state, glass: overEarth),
+              ],
+            ),
+          ),
         ),
       ],
     );
@@ -141,24 +239,32 @@ class DetailedHome extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _StatusBar(state: state, server: _server, compact: true),
+        _StatusBar(
+            state: state, server: _server, compact: true, glass: overEarth),
         if (UpdateBanner.visibleFor(state)) ...[
           const SizedBox(height: 8),
           UpdateBanner(state: state, compact: true),
         ],
         const SizedBox(height: 8),
         Expanded(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(VeilRadius.lg),
-            child: _map(context, cover: true),
-          ),
+          child: overEarth
+              ? const _Gap()
+              : ClipRRect(
+                  borderRadius: BorderRadius.circular(VeilRadius.lg),
+                  child: _map(context, cover: true),
+                ),
         ),
         if (state.connectionError != null) ...[
           const SizedBox(height: 8),
           ErrorPanel(state: state, compact: true),
         ],
         const SizedBox(height: 8),
-        _ServerCard(state: state, server: _server, onTap: onPickServer),
+        _ServerCard(
+            state: state,
+            server: _server,
+            onTap: onPickServer,
+            compact: true,
+            glass: overEarth),
         const SizedBox(height: 8),
         // The phone had no way to start a tunnel from this page at all: the
         // wide layout's button lives in the status bar, which is button-less
@@ -170,11 +276,104 @@ class DetailedHome extends StatelessWidget {
           onTap: state.toggleConnection,
           onCancel: state.disconnect,
         ),
-        const SizedBox(height: 8),
-        _SecurityPanel(state: state, compact: true),
+        // Nothing to guard until there is a tunnel, and the Earth can use the
+        // room. Held traffic is the exception: that has to be explained.
+        _Rise(
+          shown: connected || state.killSwitchEngaged,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child:
+                _SecurityPanel(state: state, compact: true, glass: overEarth),
+          ),
+        ),
       ],
     );
   }
+}
+
+/// Brings [child] up from the bottom edge, pushing what is above it out of the
+/// way, and lets it sink back.
+class _Rise extends StatefulWidget {
+  const _Rise({required this.shown, required this.child});
+
+  final bool shown;
+  final Widget child;
+
+  @override
+  State<_Rise> createState() => _RiseState();
+}
+
+class _RiseState extends State<_Rise> with SingleTickerProviderStateMixin {
+  late final _c = AnimationController(
+    vsync: this,
+    value: widget.shown ? 1 : 0,
+    duration: const Duration(milliseconds: 620),
+    reverseDuration: const Duration(milliseconds: 420),
+  );
+  late final _room = CurvedAnimation(
+      parent: _c,
+      curve: Curves.easeInOutCubicEmphasized,
+      reverseCurve: Curves.easeInOutCubic);
+  // The room opens first and the panel arrives in it.
+  late final _light = CurvedAnimation(
+      parent: _c, curve: const Interval(0.3, 1, curve: Curves.easeOut));
+
+  @override
+  void didUpdateWidget(_Rise old) {
+    super.didUpdateWidget(old);
+    if (widget.shown == old.shown) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _c.value = widget.shown ? 1 : 0;
+    } else {
+      widget.shown ? _c.forward() : _c.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    _room.dispose();
+    _light.dispose();
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: _c,
+        builder: (context, child) => _c.isDismissed
+            ? const SizedBox.shrink()
+            : IgnorePointer(ignoring: !widget.shown, child: child),
+        child: SizeTransition(
+          sizeFactor: _room,
+          axisAlignment: -1,
+          child: FadeTransition(opacity: _light, child: widget.child),
+        ),
+      );
+}
+
+/// Leaves room for the Earth between the cards, and says where.
+class _Gap extends StatefulWidget {
+  const _Gap();
+
+  @override
+  State<_Gap> createState() => _GapState();
+}
+
+class _GapState extends State<_Gap> {
+  void _measure() {
+    if (!mounted) return;
+    final me = context.findRenderObject();
+    final page = HomeEarth.page.currentContext?.findRenderObject();
+    if (me is! RenderBox || page is! RenderBox || !me.hasSize) return;
+    HomeEarth.gap.value =
+        me.localToGlobal(Offset.zero, ancestor: page) & me.size;
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, _) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+        return const SizedBox.expand();
+      });
 }
 
 // ── Status bar ───────────────────────────────────────────────────────────────
@@ -184,11 +383,13 @@ class _StatusBar extends StatelessWidget {
     required this.state,
     required this.server,
     this.compact = false,
+    this.glass = false,
   });
 
   final AppState state;
   final ServerConfig? server;
   final bool compact;
+  final bool glass;
 
   @override
   Widget build(BuildContext context) {
@@ -202,13 +403,11 @@ class _StatusBar extends StatelessWidget {
             ? server!.city
             : '${countryName(origin.country)} → ${server!.city}';
 
-    return Container(
+    return _Glass(
+      on: glass,
+      solid: 0.86,
+      shadow: false,
       padding: EdgeInsets.fromLTRB(compact ? 12 : 16, 12, compact ? 12 : 16, 12),
-      decoration: BoxDecoration(
-        color: VeilColors.surface.withValues(alpha: 0.86),
-        border: Border.all(color: VeilColors.border),
-        borderRadius: BorderRadius.circular(VeilRadius.md),
-      ),
       child: Row(
         children: [
           _StatePill(state: state.vpnState),
@@ -267,12 +466,11 @@ class _MetaLine extends StatelessWidget {
   Widget build(BuildContext context) {
     final connected = state.isConnected;
 
-    // While the tunnel is up the address the world sees is the server's; while
-    // it is down it is whatever the panel saw us arrive from. Both come from
-    // data we already hold, so nothing is asked of a third-party lookup
-    // service.
+    // While the tunnel is up, the exit as read through it: the address in the
+    // config is only where it is entered. While it is down, whatever the panel
+    // saw us arrive from.
     final publicIp = connected
-        ? (server?.address ?? '—')
+        ? (state.exit?.ip ?? (state.checkingExit ? '…' : '—'))
         : (state.origin.ip.isEmpty ? '—' : state.origin.ip);
 
     final stats = state.vpnStats;
@@ -490,7 +688,12 @@ class _ServerCard extends StatelessWidget {
     required this.state,
     required this.server,
     required this.onTap,
+    this.compact = false,
+    this.glass = false,
   });
+
+  final bool compact;
+  final bool glass;
 
   final AppState state;
   final ServerConfig? server;
@@ -505,6 +708,7 @@ class _ServerCard extends StatelessWidget {
 
     return _Panel(
       onTap: onTap,
+      glass: glass,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -581,6 +785,8 @@ class _ServerCard extends StatelessWidget {
               ],
             ),
           ),
+          const SizedBox(height: 6),
+          ConnectionDetails.main(state, asSheet: compact),
         ],
       ),
     );
@@ -596,10 +802,12 @@ class _ServerCard extends StatelessWidget {
 /// connect page is to say "all good" or "look here", not to be read line by
 /// line.
 class _SecurityPanel extends StatelessWidget {
-  const _SecurityPanel({required this.state, this.compact = false});
+  const _SecurityPanel(
+      {required this.state, this.compact = false, this.glass = false});
 
   final AppState state;
   final bool compact;
+  final bool glass;
 
   @override
   Widget build(BuildContext context) {
@@ -609,10 +817,14 @@ class _SecurityPanel extends StatelessWidget {
       _GuardChip(
         label: 'Kill switch',
         detail: state.killSwitchEnabled
-            ? (state.killSwitchEngaged ? 'Engaged — traffic held' : 'On')
+            ? (state.killSwitchEngaged
+                ? (state.trafficHeld
+                    ? 'Engaged — traffic held'
+                    : 'Traffic could not be held')
+                : 'On')
             : 'Off',
         tone: state.killSwitchEngaged
-            ? _Tone.warn
+            ? (state.trafficHeld ? _Tone.warn : _Tone.bad)
             : state.killSwitchEnabled
                 ? _Tone.good
                 : _Tone.off,
@@ -658,16 +870,12 @@ class _SecurityPanel extends StatelessWidget {
               good: 'Forced to TCP', bad: 'Escaping'),
           tone: _tone(leaks.quic),
         ),
-      _GuardChip(
-        label: 'Ads',
-        detail: Storage.I.blockAds ? 'Blocked' : 'Off',
-        tone: Storage.I.blockAds ? _Tone.good : _Tone.off,
-      ),
     ];
 
     final leaking = leaks.anyLeaking;
 
     return _Panel(
+      glass: glass,
       padding: const EdgeInsets.fromLTRB(13, 10, 13, 11),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -704,6 +912,25 @@ class _SecurityPanel extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Wrap(spacing: 6, runSpacing: 6, children: chips),
+          const SizedBox(height: 8),
+          MergeSemantics(
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text('Block ads & trackers',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          VeilText.ui(size: 11.5, color: VeilColors.text2)),
+                ),
+                const SizedBox(width: 8),
+                VeilSwitch(
+                  value: Storage.I.blockAds,
+                  onChanged: state.setBlockAds,
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -720,6 +947,7 @@ class _SecurityPanel extends StatelessWidget {
         GuardState.off => 'Off',
         GuardState.checking => connected ? 'Checking…' : 'Idle',
         GuardState.leaking => 'Leaking',
+        GuardState.enforced => 'On, not verified',
         _ => 'Through tunnel',
       };
 
@@ -729,6 +957,7 @@ class _SecurityPanel extends StatelessWidget {
         GuardState.off => 'Off',
         GuardState.checking => connected ? 'Checking…' : 'Idle',
         GuardState.leaking => bad,
+        GuardState.enforced => 'On, not verified',
         _ => good,
       };
 }
@@ -791,7 +1020,10 @@ class _Panel extends StatelessWidget {
     required this.child,
     this.onTap,
     this.padding = const EdgeInsets.fromLTRB(15, 14, 15, 14),
+    this.glass = false,
   });
+
+  final bool glass;
 
   final Widget child;
   final VoidCallback? onTap;
@@ -801,20 +1033,164 @@ class _Panel extends StatelessWidget {
   Widget build(BuildContext context) => Clickable(enabled: onTap != null, child: GestureDetector(
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
-        child: Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            color: VeilColors.surface.withValues(alpha: 0.9),
-            border: Border.all(color: VeilColors.border),
-            borderRadius: BorderRadius.circular(VeilRadius.md),
-            boxShadow: [
-              BoxShadow(
-                  color: VeilColors.shadow(0.45),
-                  blurRadius: 34,
-                  offset: Offset(0, 14)),
-            ],
-          ),
-          child: child,
-        ),
+        child: _Glass(on: glass, solid: 0.9, padding: padding, child: child),
       ));
+}
+
+/// The surface a panel is made of: nearly solid over the flat map, frosted
+/// glass over the Earth.
+class _Glass extends StatelessWidget {
+  const _Glass({
+    required this.on,
+    required this.solid,
+    required this.padding,
+    required this.child,
+    this.shadow = true,
+  });
+
+  final bool on;
+
+  /// How opaque it is when it is not glass.
+  final double solid;
+  final EdgeInsets padding;
+  final bool shadow;
+  final Widget child;
+
+  /// Frosting is the dearest thing on the page, and a phone runs on a battery.
+  static final blurs = !Platform.isAndroid && !Platform.isIOS;
+
+  @override
+  Widget build(BuildContext context) {
+    final round = BorderRadius.circular(VeilRadius.md);
+    final drop = [
+      BoxShadow(
+        color: VeilColors.shadow(0.45),
+        blurRadius: 34,
+        // Under glass the shadow would show through and darken it, so there it
+        // only runs around the outside.
+        offset: on ? Offset.zero : const Offset(0, 14),
+        blurStyle: on ? BlurStyle.outer : BlurStyle.normal,
+      ),
+    ];
+    final body = Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: VeilColors.surface.withValues(
+            alpha: !on
+                ? solid
+                : blurs
+                    ? VeilColors.glass
+                    : 0.8),
+        border: Border.all(
+            color: on ? VeilColors.tint(0.10) : VeilColors.border),
+        borderRadius: round,
+        boxShadow: shadow && !on ? drop : null,
+      ),
+      child: child,
+    );
+    if (!on) return body;
+    return DecoratedBox(
+      decoration:
+          BoxDecoration(borderRadius: round, boxShadow: shadow ? drop : null),
+      child: ClipRRect(
+        borderRadius: round,
+        child: !blurs
+            ? body
+            : BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                child: body,
+              ),
+      ),
+    );
+  }
+}
+
+/// A row of flags to change server without leaving the page.
+class _QuickServers extends StatelessWidget {
+  const _QuickServers({
+    required this.state,
+    required this.current,
+    required this.onMore,
+  });
+
+  final AppState state;
+  final ServerConfig? current;
+  final VoidCallback onMore;
+
+  static const _most = 5;
+
+  @override
+  Widget build(BuildContext context) {
+    final all = state.servers;
+    final shown = all.take(all.length > _most ? _most - 1 : _most).toList();
+    final now = current;
+    // The one in use always has its place, wherever it is in the list.
+    if (now != null && !shown.any((s) => s.id == now.id)) {
+      shown[shown.length - 1] = now;
+    }
+    final more = all.length - shown.length;
+
+    Widget cell({
+      required String tip,
+      required Widget child,
+      required VoidCallback onTap,
+      bool on = false,
+    }) =>
+        Tooltip(
+          message: tip,
+          child: Semantics(
+            button: true,
+            selected: on,
+            label: tip,
+            child: Clickable(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onTap,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 250),
+                  width: 52,
+                  height: 42,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: VeilColors.accent.withValues(alpha: on ? 0.22 : 0),
+                    border: Border.all(
+                        color:
+                            VeilColors.accent.withValues(alpha: on ? 1 : 0),
+                        width: 1.5),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: child,
+                ),
+              ),
+            ),
+          ),
+        );
+
+    return _Glass(
+      on: true,
+      solid: 0.9,
+      padding: const EdgeInsets.all(5),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final s in shown)
+            cell(
+              tip: s.displayName,
+              on: s.id == now?.id,
+              onTap: () => _pick(state, s.id),
+              child: CountryFlagBox(
+                  country: s.country, fallback: s.name, width: 30, height: 21),
+            ),
+          if (more > 0)
+            cell(
+              tip: 'All servers',
+              onTap: onMore,
+              child: Text('+$more',
+                  style: VeilText.ui(
+                      size: 12.5, weight: 700, color: VeilColors.text2)),
+            ),
+        ],
+      ),
+    );
+  }
 }

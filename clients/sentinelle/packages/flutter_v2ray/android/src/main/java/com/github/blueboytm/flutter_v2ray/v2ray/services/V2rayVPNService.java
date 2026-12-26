@@ -182,7 +182,29 @@ public class V2rayVPNService extends VpnService implements V2rayServicesListener
                 }
             }
         }
-        if (v2rayConfig.BLOCKED_APPS != null) {
+        if (v2rayConfig.ALLOWED_APPS != null && !v2rayConfig.ALLOWED_APPS.isEmpty()) {
+            // Veil: "only selected apps". Android takes a list of apps to let
+            // in or a list to keep out, never both.
+            //
+            // This app is always on the list. It proves the tunnel carries
+            // traffic by sending some, and a request of its own that went
+            // around the tunnel would "prove" one that is dead. It also keeps
+            // the list from being empty when every selected app has been
+            // uninstalled, which Android reads as "everything".
+            try {
+                builder.addAllowedApplication(getPackageName());
+            } catch (Exception e) {
+                stopAllProcess();
+                return;
+            }
+            for (String app : v2rayConfig.ALLOWED_APPS) {
+                try {
+                    builder.addAllowedApplication(app);
+                } catch (Exception e) {
+                    // Not installed any more.
+                }
+            }
+        } else if (v2rayConfig.BLOCKED_APPS != null) {
             for (int i = 0; i < v2rayConfig.BLOCKED_APPS.size(); i++) {
                 try {
                     builder.addDisallowedApplication(v2rayConfig.BLOCKED_APPS.get(i));

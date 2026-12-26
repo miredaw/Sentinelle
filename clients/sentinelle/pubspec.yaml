@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.7.5+15
+version: 1.8.1+21
 
 environment:
   sdk: ^3.11.4
@@ -36,6 +36,7 @@ dependencies:
   cupertino_icons: ^1.0.8
   flutter_v2ray: ^1.0.10
   http: ^1.6.0
+  crypto: ^3.0.6
   shared_preferences: ^2.5.5
   window_manager: ^0.5.2
   tray_manager: ^0.5.3
@@ -80,6 +81,47 @@ flutter:
 
   assets:
     - assets/icons/
+    - path: assets/ads.srs
+      platforms: [windows, linux, macos]
+    # The Earth on the connect page. The numbered tiles are the same pictures at
+    # twice the size, for large windows only.
+    - assets/earth/day.jpg
+    - assets/earth/night.jpg
+    - path: assets/earth/day_0.jpg
+      platforms: [windows, linux, macos]
+    - path: assets/earth/day_1.jpg
+      platforms: [windows, linux, macos]
+    - path: assets/earth/day_2.jpg
+      platforms: [windows, linux, macos]
+    - path: assets/earth/day_3.jpg
+      platforms: [windows, linux, macos]
+    - path: assets/earth/day_4.jpg
+      platforms: [windows, linux, macos]
+    - path: assets/earth/day_5.jpg
+      platforms: [windows, linux, macos]
+    - path: assets/earth/day_6.jpg
+      platforms: [windows, linux, macos]
+    - path: assets/earth/day_7.jpg
+      platforms: [windows, linux, macos]
+    - path: assets/earth/night_0.jpg
+      platforms: [windows, linux, macos]
+    - path: assets/earth/night_1.jpg
+      platforms: [windows, linux, macos]
+    - path: assets/earth/night_2.jpg
+      platforms: [windows, linux, macos]
+    - path: assets/earth/night_3.jpg
+      platforms: [windows, linux, macos]
+    - path: assets/earth/night_4.jpg
+      platforms: [windows, linux, macos]
+    - path: assets/earth/night_5.jpg
+      platforms: [windows, linux, macos]
+    - path: assets/earth/night_6.jpg
+      platforms: [windows, linux, macos]
+    - path: assets/earth/night_7.jpg
+      platforms: [windows, linux, macos]
+
+  shaders:
+    - shaders/earth.frag
 
   fonts:
     - family: SpaceGrotesk

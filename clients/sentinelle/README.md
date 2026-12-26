@@ -17,8 +17,8 @@ Linux     sing-box, same again — GNOME for the system proxy
 
 ## Features
 
-- **A map, not a dropdown** — every location on a world map with live latency,
-  drawn with a Natural Earth projection rather than an image
+- **The Earth on the home page** — real photographs, day and night, with the
+  route from you to the exit; plus a flat map of every location with live latency
 - **Three kinds of source** — panel accounts, subscription URLs, pasted
   `vless://` / `vmess://` / `trojan://` / `ss://` configs, mixed freely
 - **Leak guards** — force DNS through the tunnel, drop IPv6, block WebRTC's STUN
@@ -26,6 +26,13 @@ Linux     sing-box, same again — GNOME for the system proxy
   are actually holding
 - **Split tunnelling** — include or exclude apps (Android), or bind individual
   processes to their own exit (desktop)
+- **SOCKS5 ports** — several local ports at once, each with its own exit,
+  untouched by VPN mode (desktop)
+- **Ad and tracker blocking** — in both modes and on the SOCKS5 ports
+- **The exit you really have** — address, country, speed and usage, measured
+  through the tunnel
+- **Signed updates** — Windows downloads a new version in the background, checks
+  its signature and leaves one press to install; see below
 - **Recovery** — notices a dropped tunnel and reconnects with backoff; on
   Windows it can hold the system proxy closed so traffic fails rather than
   leaking
@@ -204,6 +211,20 @@ works — it just cannot be published.
 > their accounts — to recover. That makes `~/.android/debug.keystore` as
 > important as any release key on this project. **Back it up.**
 
+### Update signatures
+
+`tool/sign_update.py` signs a release's platform, version and SHA-256. The
+signature travels in the download link after a `#`, so a panel reached over plain
+HTTP can still offer an update nobody could have swapped:
+
+```bash
+python tool/sign_update.py windows 1.8.1.21 SentinelleSetup-1.8.1.21.exe https://…
+```
+
+The public half of the key is in `lib/services/update_signature.dart`. **If you
+fork this, make your own key** (`openssl genrsa -out update-signing.pem 3072`),
+put its modulus there, and keep the private half out of the repository.
+
 ---
 
 ## How it works
@@ -265,12 +286,15 @@ lib/
     vpn/
       android_engine.dart  Xray via flutter_v2ray
       desktop_engine.dart  sing-box
+      socks_pool.dart      the extra SOCKS5 ports
+      exit_lookup.dart     where the tunnel really comes out
       leak_guard.dart      DNS / IPv6 / WebRTC / LAN / QUIC probes
   screens/
   widgets/map/           the map is painted, not composed from widgets
+  widgets/earth/         the Earth: camera, pictures, shaders/earth.frag
 packages/flutter_v2ray/  vendored fork (MIT, Arshia Eihami)
 tool/                    release build and screenshot scripts
-test/                    161 tests, including rendered map/screen checks
+test/                    220+ tests, including rendered map/screen checks
 ```
 
 ---

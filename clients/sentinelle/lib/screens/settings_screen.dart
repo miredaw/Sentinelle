@@ -346,6 +346,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     },
                   ),
                 ),
+                if (Storage.I.detailedHome)
+                  VeilListRow(
+                    label: 'Earth from space',
+                    sub: Storage.I.realEarth
+                        ? 'Photos: NASA, Solar System Scope (CC BY 4.0)'
+                        : 'Flat map, lighter on battery and graphics',
+                    icon: Icons.travel_explore_rounded,
+                    trailing: VeilSwitch(
+                      value: Storage.I.realEarth,
+                      onChanged: (v) async {
+                        await widget.state.setRealEarth(v);
+                        if (mounted) setState(() {});
+                      },
+                    ),
+                  ),
                 VeilListRow(
                   label: 'Kill switch',
                   sub: Storage.I.killSwitch
@@ -480,15 +495,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 VeilListRow(
                   label: 'Block ads & trackers',
-                  sub: 'Drops requests to known ad and tracking hosts',
+                  sub: _isDesktop
+                      ? 'For the main connection. Each SOCKS5 port has its own '
+                          'switch'
+                      : 'Drops requests to known ad and tracking hosts',
                   icon: Icons.shield_moon_rounded,
                   showDivider: _isDesktop,
                   trailing: VeilSwitch(
                     value: Storage.I.blockAds,
                     onChanged: (v) async {
-                      await Storage.I.setBlockAds(v);
+                      final done = widget.state.setBlockAds(v);
                       setState(() {});
-                      _noteRestart();
+                      await done;
                     },
                   ),
                 ),
@@ -869,7 +887,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       : 'You are up to date',
                   sub: s.update.available
                       ? (s.update.notes.isEmpty
-                          ? (s.update.installable
+                          ? (s.updateReady
+                              ? 'Downloaded. Tap to install it'
+                              : s.update.installable
                               ? 'Tap to download and install it'
                               : 'Tap to open the download page')
                           : s.update.notes)
@@ -905,6 +925,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               size: 18, color: VeilColors.accent)
                           : null,
                 ),
+                if (AppState.autoDownloads)
+                  VeilListRow(
+                    label: 'Download updates by itself',
+                    sub: 'Installing still waits for you',
+                    icon: Icons.downloading_rounded,
+                    trailing: VeilSwitch(
+                      value: Storage.I.autoUpdate,
+                      onChanged: (v) async {
+                        await s.setAutoUpdate(v);
+                        if (mounted) setState(() {});
+                      },
+                    ),
+                  ),
                 VeilListRow(
                   label: 'Check now',
                   sub: 'Asks your provider\'s panel for the latest build',
@@ -951,7 +984,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   String _killSwitchSummary() {
     if (Platform.isAndroid) {
-      return 'Reconnects on a drop; the tunnel blackholes traffic meanwhile';
+      return 'Reconnects on a drop. To block traffic meanwhile, use the '
+          'system-level switch below';
     }
     return Storage.I.vpnMode
         ? 'Blocks traffic if the tunnel drops, then reconnects'
@@ -1213,6 +1247,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final port = int.tryParse(value);
     if (port == null || port < 1 || port > 65535) {
       showVeilToast(context, 'Enter a port between 1 and 65535', error: true);
+      return;
+    }
+    if (widget.state.socksProxies.any((p) => p.port == port)) {
+      showVeilToast(context, 'Port $port is one of your SOCKS5 ports',
+          error: true);
       return;
     }
     await onSave(port);

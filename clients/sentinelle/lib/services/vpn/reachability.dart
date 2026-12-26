@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 /// "Can this machine actually reach the internet right now?"
@@ -13,6 +14,9 @@ class Reachability {
     'http://cp.cloudflare.com/generate_204',
     'http://connectivitycheck.gstatic.com/generate_204',
   ];
+
+  static List<String> get probeHosts =>
+      [for (final u in probeUrls) Uri.parse(u).host];
 
   /// True as soon as any probe answers.
   ///
@@ -70,6 +74,37 @@ class Reachability {
       }
     }
     return best;
+  }
+
+  /// Whether [host]:[port] is there when a TUN device sits in between.
+  ///
+  /// The device answers every handshake itself and only then dials, so a plain
+  /// connect succeeds against a server that is switched off. What gives it away
+  /// is what happens next: when the real connection fails, ours is dropped.
+  /// [hold] is therefore a little longer than sing-box's five-second dial
+  /// timeout. A proxy server says nothing until spoken to, so silence is good.
+  static Future<bool> staysOpen(
+    String host,
+    int port, {
+    Duration hold = const Duration(seconds: 6),
+  }) async {
+    Socket? socket;
+    try {
+      final s = socket = await Socket.connect(host, port,
+          timeout: const Duration(seconds: 5));
+      final verdict = Completer<bool>();
+      void finish(bool v) {
+        if (!verdict.isCompleted) verdict.complete(v);
+      }
+
+      s.listen((_) => finish(true),
+          onError: (Object _) => finish(false), onDone: () => finish(false));
+      return await verdict.future.timeout(hold, onTimeout: () => true);
+    } catch (_) {
+      return false;
+    } finally {
+      socket?.destroy();
+    }
   }
 
   static Future<bool> probe(

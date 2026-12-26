@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
@@ -30,12 +32,52 @@ class CoreManager {
   static String label(CoreKind kind) =>
       kind == CoreKind.xray ? 'Xray' : 'sing-box';
 
-  /// Pinned fallbacks, used when the release API is unreachable — which it
-  /// often is from the networks this app exists to get around.
+  /// The one version of each core the app will fetch.
+  ///
+  /// Pinned rather than "latest", because the hashes below are what make a
+  /// download from a third-party mirror safe to run, and a hash can only be
+  /// known for a version that existed when this build was made. It is also the
+  /// version the generated configuration was tested against.
   static const _pinned = {
     CoreKind.xray: '25.3.6',
     CoreKind.singbox: '1.13.18',
   };
+
+  /// SHA-256 of every archive the app may download, from the projects' own
+  /// GitHub releases. Update together with [_pinned].
+  ///
+  /// The core runs with the app's rights — as administrator in VPN mode — and
+  /// three of the four download sources are mirrors run by strangers. An
+  /// archive that is not listed here is never unpacked.
+  static const _sha256 = <String, String>{
+    'sing-box-1.13.18-windows-amd64.zip':
+        '65045155ffdc506334f01a4353889657ddfc024f72b394081a9abaef34dfbef3',
+    'sing-box-1.13.18-windows-arm64.zip':
+        '7b3bed93f5e41ee6715db30f58283ec1de9a616f671e4dc1d70832242ce1c474',
+    'sing-box-1.13.18-linux-amd64.tar.gz':
+        'd34d987ed6ae39ca3760269264fb502b867e5477db45518c829b07776245c495',
+    'sing-box-1.13.18-linux-arm64.tar.gz':
+        'a894f6152cade4a2c9d062762d54dea0c1aee673ab4759e0829e19cace932719',
+    'sing-box-1.13.18-darwin-amd64.tar.gz':
+        '500f0decfc21f7cdb2aaa4fe193b7857a41b07c38ee3a0b15bd53e3c7af3671c',
+    'sing-box-1.13.18-darwin-arm64.tar.gz':
+        '9fbc05946b584423457a2778035e0cee2d9b239a4af5ae1932d9b79991149107',
+  };
+
+  static String pinnedVersion(CoreKind kind) => _pinned[kind]!;
+
+  /// Throws unless [bytes] is exactly the archive the project published.
+  @visibleForTesting
+  static void verifyArchive(String asset, List<int> bytes) {
+    final expected = _sha256[asset];
+    if (expected == null) {
+      throw 'no known checksum for $asset, so it was not installed';
+    }
+    if (sha256.convert(bytes).toString() != expected) {
+      throw 'checksum mismatch — the file was altered or damaged and was '
+          'not installed';
+    }
+  }
 
   static Future<Directory> coreDir() async {
     final base = await getApplicationSupportDirectory();
@@ -170,31 +212,13 @@ class CoreManager {
     ];
   }
 
-  static Future<String?> _latestVersion(CoreKind kind) async {
-    try {
-      final r = await http.get(
-        Uri.parse('https://api.github.com/repos/${_repo(kind)}/releases/latest'),
-        headers: {
-          'Accept': 'application/vnd.github+json',
-          'User-Agent': 'VeilClient',
-        },
-      ).timeout(const Duration(seconds: 12));
-      if (r.statusCode != 200) return null;
-      final tag = RegExp(r'"tag_name"\s*:\s*"v?([^"]+)"').firstMatch(r.body);
-      return tag?.group(1);
-    } catch (_) {
-      return null;
-    }
-  }
-
   /// Downloads the core into the managed directory, trying each mirror.
   /// Reports 0..1 progress plus a human-readable note.
   static Future<String> download(
     CoreKind kind, {
     void Function(double progress, String note)? onProgress,
   }) async {
-    onProgress?.call(0.02, 'Checking for the latest ${label(kind)}…');
-    final version = await _latestVersion(kind) ?? _pinned[kind]!;
+    final version = _pinned[kind]!;
     final asset = assetName(kind, version);
     final urls = _urls(kind, version, asset);
 
@@ -208,6 +232,8 @@ class CoreManager {
           onProgress?.call(0.05 + 0.80 * p,
               'Downloading ${label(kind)} $version from $host…');
         });
+        onProgress?.call(0.86, 'Verifying…');
+        verifyArchive(asset, bytes);
         onProgress?.call(0.88, 'Extracting…');
         final path = await _extract(kind, asset, bytes);
         onProgress?.call(1, '${label(kind)} $version installed');

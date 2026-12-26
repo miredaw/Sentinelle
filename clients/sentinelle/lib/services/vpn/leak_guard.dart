@@ -1,4 +1,12 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
+import '../../models/models.dart' show countryName;
+import 'exit_lookup.dart';
 
 /// Compares the device's clock offset against the one the exit country
 /// implies.
@@ -193,6 +201,21 @@ class LeakReport {
       );
 }
 
+/// Which way the app's own sockets leave the machine, and so what a probe sent
+/// from one of them can prove.
+enum ProbePath {
+  /// Into the tunnel, like every other app's.
+  tunnel,
+
+  /// Straight out. Proxy mode only carries what is handed to the proxy, and
+  /// that never includes UDP — for a browser's WebRTC any more than for us.
+  proxy,
+
+  /// Straight out, because the user tunnels chosen apps only and this is not
+  /// one of them. A probe says nothing about the apps that are.
+  excluded,
+}
+
 /// Verifies that the leak guards configured into the core are actually
 /// holding.
 ///
@@ -213,7 +236,7 @@ class LeakGuard {
   /// to discover the real address behind a NAT.
   static const _stun = [
     ('stun.l.google.com', 19302),
-    ('stun1.l.google.com', 19302),
+    ('stun.cloudflare.com', 3478),
   ];
 
   /// Ports the local network uses to announce and discover devices. Each one
@@ -232,23 +255,19 @@ class LeakGuard {
     required bool timezoneEnabled,
     required bool lanEnabled,
     required bool quicEnabled,
-    // Everything below is supplied by the caller: they are properties of the
-    // session, not something a socket probe can discover.
+    ProbePath path = ProbePath.tunnel,
     String? exitCountry,
-    String? seenCountry,
-    String? seenIp,
   }) async {
     final results = await Future.wait([
-      dnsEnabled ? _checkDns() : Future.value(GuardState.off),
+      dnsEnabled ? _checkDns(path) : Future.value(GuardState.off),
       ipv6Enabled ? _checkIpv6() : Future.value(GuardState.off),
-      webrtcEnabled ? _checkWebRtc() : Future.value(GuardState.off),
-      quicEnabled ? _checkQuic() : Future.value(GuardState.off),
+      webrtcEnabled ? _checkWebRtc(path) : Future.value(GuardState.off),
+      quicEnabled ? _checkQuic(path) : Future.value(GuardState.off),
     ]);
 
     final tz = timezoneEnabled
         ? TimezoneGuard.check(exitCountry)
         : const (state: GuardState.off, detail: null);
-    final exit = _checkExit(exitCountry, seenCountry, seenIp);
 
     return LeakReport(
       dns: results[0],
@@ -261,73 +280,105 @@ class LeakGuard {
       lan: lanEnabled ? GuardState.enforced : GuardState.off,
       timezone: tz.state,
       timezoneDetail: tz.detail,
-      exitIp: exit.state,
-      exitDetail: exit.detail,
       checkedAt: DateTime.now(),
     );
   }
 
-  /// Does the world see the exit, or does it still see the user?
-  ///
-  /// Answered with what the panel already told us rather than a third-party
-  /// "what is my IP" service — the panel terminates our request anyway, so
-  /// nothing new learns the address.
-  static ({GuardState state, String? detail}) _checkExit(
-    String? exitCountry,
-    String? seenCountry,
-    String? seenIp,
-  ) {
-    if (seenCountry == null || seenCountry.isEmpty) {
-      return (state: GuardState.checking, detail: null);
+  /// Whether programs come out where the tunnel does. [program] is what an
+  /// ordinary one gets, or null where that cannot be told apart.
+  static ({GuardState state, String? detail}) judgeExit({
+    required ExitInfo? tunnel,
+    ExitInfo? program,
+  }) {
+    if (tunnel == null) {
+      return (state: GuardState.checking, detail: 'Could not be read');
     }
-    if (exitCountry == null || exitCountry.isEmpty) {
-      // Nothing to compare against — a config with no country set.
-      return (state: GuardState.enforced, detail: 'Seen from $seenIp');
+    if (program != null && program.ip != tunnel.ip) {
+      return (
+        state: GuardState.leaking,
+        detail: 'Programs come out at ${program.ip}, not at ${tunnel.ip}',
+      );
     }
-    final matches = seenCountry.toUpperCase() == exitCountry.toUpperCase();
-    return (
-      state: matches ? GuardState.verified : GuardState.leaking,
-      detail: matches
-          ? 'Seen from $seenCountry'
-          : 'Seen from $seenCountry, expected $exitCountry',
-    );
+    final seen = [
+      tunnel.ip,
+      if (tunnel.country.isNotEmpty) countryName(tunnel.country),
+    ].join(', ');
+    return (state: GuardState.verified, detail: seen);
   }
 
-  /// QUIC is contained when UDP/443 cannot be reached directly.
-  static Future<GuardState> _checkQuic() async {
-    try {
-      // A UDP socket that can be bound proves nothing; what matters is whether
-      // a TCP-shaped probe to the QUIC port gets out. A refusal is the guard
-      // working.
-      final s = await Socket.connect('cloudflare.com', 443,
-          timeout: const Duration(seconds: 4));
-      s.destroy();
-      // TCP/443 succeeding is normal and expected — it is the tunnel working.
-      // The guard's job is the UDP half, which is enforced in the core.
-      return GuardState.enforced;
-    } catch (_) {
-      return GuardState.enforced;
+
+  /// Knocks on UDP/443 at two hosts that are known to speak QUIC.
+  ///
+  /// Any answer means a browser would get one too. Outside a full tunnel the
+  /// question has no answer from here: the browser hands its traffic to a proxy
+  /// that has no UDP, which rules QUIC out by itself.
+  static Future<GuardState> _checkQuic(ProbePath path) async {
+    if (path != ProbePath.tunnel) return GuardState.enforced;
+    for (final host in const ['cloudflare.com', 'www.google.com']) {
+      final id = _randomBytes(8);
+      final reply = await _udpAsk(host, 443, quicProbe(id));
+      // The server echoes our connection id, so a stray packet cannot pass for
+      // an answer.
+      if (reply != null && _contains(reply, id)) return GuardState.leaking;
     }
+    return GuardState.verified;
   }
 
-  /// DNS is healthy when names still resolve — through the tunnel, because the
-  /// core is the only resolver reachable once the guard is on.
+  /// A QUIC long-header packet in a version nobody implements (RFC 9000 §15
+  /// reserves the pattern for this). A server must reply with the versions it
+  /// does support, which costs neither side a handshake.
+  @visibleForTesting
+  static Uint8List quicProbe(List<int> sourceId) {
+    final b = BytesBuilder()
+      ..addByte(0xC0)
+      ..add(const [0x1a, 0x2a, 0x3a, 0x4a])
+      ..addByte(8)
+      ..add(_randomBytes(8))
+      ..addByte(sourceId.length)
+      ..add(sourceId);
+    // Servers ignore anything shorter than 1200 bytes.
+    b.add(Uint8List(1200 - b.length));
+    return b.toBytes();
+  }
+
+  /// Is the core answering DNS, or is something else?
   ///
-  /// A guard that silently broke resolution would be worse than no guard, so
-  /// this checks the useful property (lookups work) rather than trying to
-  /// fingerprint the resolver, which needs a third party we would rather not
-  /// talk to.
-  static Future<GuardState> _checkDns() async {
-    try {
-      final r = await InternetAddress.lookup('cloudflare.com')
-          .timeout(const Duration(seconds: 6));
-      if (r.isEmpty) return GuardState.leaking;
-      // A v6 answer while the IPv6 guard is meant to be filtering them means
-      // the query did not go through our resolver.
-      return GuardState.verified;
-    } catch (_) {
+  /// The proof is a question put to the far end of the tunnel's own link. No
+  /// resolver lives there and the address does not exist outside this machine,
+  /// so the only thing that can answer is the core taking over a query that was
+  /// addressed to someone else — which is the guard. Android's core forwards
+  /// lookups instead of answering them, and in proxy mode nothing is taken
+  /// over, so there the guard is reported as configured and not as proven.
+  static Future<GuardState> _checkDns(ProbePath path) async {
+    if (path != ProbePath.tunnel || Platform.isAndroid) {
       return GuardState.enforced;
     }
+    final id = _randomBytes(2);
+    final reply = await _udpAsk(tunnelPeer, 53, dnsProbe(id));
+    return reply != null && _isReply(reply, id)
+        ? GuardState.verified
+        : GuardState.enforced;
+  }
+
+  /// The other address in the /30 the sing-box TUN device is given.
+  static const tunnelPeer = '172.19.0.2';
+
+  static bool _isReply(Uint8List r, List<int> id) =>
+      r.length >= 12 && r[0] == id[0] && r[1] == id[1] && (r[2] & 0x80) != 0;
+
+  /// An A query for cloudflare.com.
+  @visibleForTesting
+  static Uint8List dnsProbe(List<int> id) {
+    final b = BytesBuilder()
+      ..add(id)
+      ..add(const [0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0]);
+    for (final label in const ['cloudflare', 'com']) {
+      b
+        ..addByte(label.length)
+        ..add(label.codeUnits);
+    }
+    b.add(const [0, 0, 1, 0, 1]);
+    return b.toBytes();
   }
 
   /// Reaching an IPv6-only host means packets are leaving outside the tunnel.
@@ -349,18 +400,81 @@ class LeakGuard {
     return GuardState.verified;
   }
 
-  /// STUN reachable means WebRTC could still discover the real address.
-  static Future<GuardState> _checkWebRtc() async {
+  /// Asks a STUN server for our address, over UDP, the way a browser does.
+  ///
+  /// An answer means a page could learn it too. That holds in proxy mode as
+  /// well: browsers send WebRTC around the proxy, and the core never sees it.
+  static Future<GuardState> _checkWebRtc(ProbePath path) async {
+    if (path == ProbePath.excluded) return GuardState.enforced;
     for (final (host, port) in _stun) {
-      try {
-        final socket = await Socket.connect(host, port,
-            timeout: const Duration(seconds: 4));
-        socket.destroy();
-        return GuardState.leaking;
-      } catch (_) {
-        continue;
-      }
+      final id = _randomBytes(12);
+      final reply = await _udpAsk(host, port, stunProbe(id));
+      if (reply != null && _contains(reply, id)) return GuardState.leaking;
     }
     return GuardState.verified;
+  }
+
+  /// A STUN binding request (RFC 5389).
+  @visibleForTesting
+  static Uint8List stunProbe(List<int> transactionId) => Uint8List.fromList(
+      [0, 1, 0, 0, 0x21, 0x12, 0xA4, 0x42, ...transactionId]);
+
+  // ── UDP ────────────────────────────────────────────────────────────────────
+
+  static final _random = Random.secure();
+
+  static Uint8List _randomBytes(int n) =>
+      Uint8List.fromList(List.generate(n, (_) => _random.nextInt(256)));
+
+  static bool _contains(Uint8List data, List<int> needle) {
+    outer:
+    for (var i = 0; i + needle.length <= data.length; i++) {
+      for (var j = 0; j < needle.length; j++) {
+        if (data[i + j] != needle[j]) continue outer;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /// Sends [packet] twice, a second apart, and returns the first datagram to
+  /// come back — or null when nothing does. Twice because UDP loses packets,
+  /// and a lost probe would read as a guard that holds.
+  static Future<Uint8List?> _udpAsk(String host, int port, Uint8List packet,
+      {Duration timeout = const Duration(seconds: 3)}) async {
+    RawDatagramSocket? socket;
+    Timer? again;
+    try {
+      final address = InternetAddress.tryParse(host) ??
+          (await InternetAddress.lookup(host, type: InternetAddressType.IPv4)
+                  .timeout(const Duration(seconds: 4)))
+              .first;
+      final s = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+      socket = s;
+      final answer = Completer<Uint8List?>();
+      void finish(Uint8List? v) {
+        if (!answer.isCompleted) answer.complete(v);
+      }
+
+      s.listen(
+        (e) {
+          if (e != RawSocketEvent.read) return;
+          final d = s.receive();
+          if (d != null) finish(d.data);
+        },
+        onError: (Object _) => finish(null),
+        onDone: () => finish(null),
+      );
+      s.send(packet, address, port);
+      again = Timer(const Duration(seconds: 1), () {
+        if (!answer.isCompleted) s.send(packet, address, port);
+      });
+      return await answer.future.timeout(timeout, onTimeout: () => null);
+    } catch (_) {
+      return null;
+    } finally {
+      again?.cancel();
+      socket?.close();
+    }
   }
 }

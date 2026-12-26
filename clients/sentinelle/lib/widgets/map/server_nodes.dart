@@ -31,6 +31,20 @@ const Map<String, LonLat> countryCentroid = {
   'VN': Offset(108.3, 14.1), 'ZA': Offset(22.9, -30.6),
 };
 
+/// Roughly where this device is, judged by its clock.
+///
+/// Only a place to draw the route from when the panel does not say: asking the
+/// internet would mean handing out the real address before the tunnel is up.
+LonLat homeFromClock([Duration? offset]) {
+  final minutes = (offset ?? DateTime.now().timeZoneOffset).inMinutes;
+  final country = const {
+    -480: 'US', -300: 'US', 0: 'GB', 60: 'DE', 120: 'RO', 180: 'TR',
+    210: 'IR', 240: 'AE', 330: 'IN', 480: 'CN', 540: 'JP',
+  }[minutes];
+  return countryCentroid[country] ??
+      Offset((minutes / 4).clamp(-170.0, 170.0), 35);
+}
+
 /// Well-known city coordinates, so a panel that names a region gets a real
 /// position instead of the middle of the country.
 const Map<String, LonLat> _cities = {

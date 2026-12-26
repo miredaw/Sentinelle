@@ -57,6 +57,16 @@ class Elevation {
       // policy file, so the UI asks the user to relaunch instead.
       return false;
     }
+    return _shellExecute('runas', Platform.resolvedExecutable);
+  }
+
+  /// Opens [program] the way a double click would, so that one asking for
+  /// administrator rights gets Windows' prompt instead of being refused.
+  /// Returns false when it did not start, a declined prompt included.
+  static bool open(String program, String args) =>
+      Platform.isWindows && _shellExecute('open', program, args);
+
+  static bool _shellExecute(String verb, String program, [String? args]) {
     final arena = Arena();
     try {
       final shell32 = DynamicLibrary.open('shell32.dll');
@@ -69,10 +79,10 @@ class Elevation {
       const swShowNormal = 1;
       final result = shellExecute(
         0,
-        'runas'.toNativeUtf16(allocator: arena),
-        Platform.resolvedExecutable.toNativeUtf16(allocator: arena),
-        nullptr,
-        File(Platform.resolvedExecutable).parent.path.toNativeUtf16(allocator: arena),
+        verb.toNativeUtf16(allocator: arena),
+        program.toNativeUtf16(allocator: arena),
+        args == null ? nullptr : args.toNativeUtf16(allocator: arena),
+        File(program).parent.path.toNativeUtf16(allocator: arena),
         swShowNormal,
       );
       // ShellExecute returns >32 on success; 5 is ERROR_ACCESS_DENIED, which is

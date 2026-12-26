@@ -7,10 +7,13 @@ import '../branding.dart';
 import '../theme.dart' show AppThemeMode;
 import '../models/app_binding.dart';
 import '../models/models.dart';
+import '../models/socks_proxy.dart';
 import '../models/sources.dart';
 import '../services/api.dart';
 import '../services/autostart.dart';
 import '../services/desktop_notifier.dart';
+import '../services/singbox_config.dart';
+import '../services/single_instance.dart';
 import '../services/source_registry.dart';
 import '../services/storage.dart';
 import '../services/update_service.dart';
@@ -22,6 +25,8 @@ import '../services/vpn/elevation.dart';
 import '../services/vpn/leak_guard.dart';
 import '../services/vpn/local_proxy.dart';
 import '../services/vpn/reachability.dart';
+import '../services/vpn/exit_lookup.dart';
+import '../services/vpn/socks_pool.dart';
 import '../services/vpn/vpn_engine.dart';
 
 enum AuthStage { checking, loggedOut, loggedIn }
@@ -30,7 +35,19 @@ enum AuthStage { checking, loggedOut, loggedIn }
 class AppState extends ChangeNotifier {
   /// [engine] is injectable so tests can drive the state/stats streams
   /// directly instead of starting a real core.
-  AppState({VpnEngine? engine, this.adoptedTunnel = false}) {
+  AppState({
+    VpnEngine? engine,
+    SocksPool? socksPool,
+    this.adoptedTunnel = false,
+    this.findExit = ExitLookup.find,
+  }) : socksPool = socksPool ?? SocksPool() {
+    sources.tunnelled = () => vpnState != VpnState.disconnected;
+    this.socksPool.addListener(notifyListeners);
+    this.socksPool.onTraffic = _countTraffic;
+    this.socksPool.onExit = (id, exit) {
+      final p = socksProxies.where((p) => p.id == id).firstOrNull;
+      unawaited(_placeServer(p == null ? null : socksServerOf(p), exit));
+    };
     _engine = engine ??
         (Platform.isAndroid ? AndroidVpnEngine() : DesktopVpnEngine());
     _stateSub = _engine.stateStream.listen(_onVpnState);
@@ -40,6 +57,83 @@ class AppState extends ChangeNotifier {
   /// The app opened into a tunnel that was already running — see
   /// [AndroidVpnEngine.sweepOrphans].
   final bool adoptedTunnel;
+
+  final Future<ExitInfo?> Function({String? via, ExitInfo? previous}) findExit;
+
+  /// Where the main connection really comes out, asked through the tunnel;
+  /// null until that is known.
+  ExitInfo? exit;
+  bool checkingExit = false;
+
+  /// Asks again where the main connection comes out.
+  Future<void> checkExit() async {
+    if (!isConnected || checkingExit) return;
+    checkingExit = true;
+    notifyListeners();
+    final e = _engine;
+    final probe = e is DesktopVpnEngine ? e.exitProbe : null;
+    // In VPN mode, also what an ordinary program gets: the two have to match.
+    final compare = probe != null && _probePath == ProbePath.tunnel;
+    final session = _exitSession;
+    final [tunnel, program] = await Future.wait([
+      findExit(via: probe, previous: exit),
+      if (compare) findExit(previous: exit) else Future.value(null),
+    ]);
+    checkingExit = false;
+    if (_disposed) return;
+    // Another connection by now: this answer may be the old one's.
+    if (session != _exitSession) return checkExit();
+    if (!isConnected) return notifyListeners();
+    exit = tunnel;
+    if (tunnel != null) unawaited(_placeServer(activeServer, tunnel));
+    final r = LeakGuard.judgeExit(
+      tunnel: tunnel,
+      program: program,
+    );
+    leaks = leaks.copyWith(exitIp: r.state, exitDetail: r.detail);
+    notifyListeners();
+  }
+
+  Future<void> _placeServer(ServerConfig? server, ExitInfo seen) async {
+    if (server == null || !await sources.setMeasuredGeo(server, seen)) return;
+    if (activeServer?.uid == server.uid) {
+      activeServer = sources.servers
+              .where((s) => s.uid == server.uid)
+              .firstOrNull ??
+          activeServer;
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  int _exitSession = 0;
+
+  /// See [Storage.trafficUsed].
+  late final Map<String, List<int>> _used = Storage.I.trafficUsed;
+  DateTime _usedSaved = DateTime.now();
+
+  ({int up, int down}) usedBy([String id = 'main']) {
+    final u = _used[id];
+    return (up: u?[0] ?? 0, down: u?[1] ?? 0);
+  }
+
+  void _countTraffic(String id, int up, int down) {
+    // A port removed with its last bytes still being counted.
+    if (id != 'main' && !socksProxies.any((p) => p.id == id)) return;
+    final u = _used.putIfAbsent(id, () => [0, 0]);
+    u[0] += up;
+    u[1] += down;
+    if (DateTime.now().difference(_usedSaved) > const Duration(seconds: 15)) {
+      unawaited(_saveUsed());
+    }
+  }
+
+  Future<void> _saveUsed() {
+    _usedSaved = DateTime.now();
+    return Storage.I.setTrafficUsed(_used);
+  }
+
+  /// The cores behind [socksProxies].
+  final SocksPool socksPool;
 
   late final VpnEngine _engine;
   VpnEngine get engine => _engine;
@@ -131,7 +225,7 @@ class AppState extends ChangeNotifier {
       final o = sources.originOf(account.id);
       if (o != null && !o.isEmpty) return o;
     }
-    return const ClientOrigin();
+    return ClientOrigin(country: Storage.I.homeCountry);
   }
 
   /// True when the user has any way to connect at all.
@@ -200,6 +294,61 @@ class AppState extends ChangeNotifier {
   double? updateProgress;
   String? updateError;
 
+  /// The published build, fetched and checked, waiting for the user's word.
+  File? _updateFile;
+  String _updateFileVersion = '';
+  bool get updateReady =>
+      _updateFile != null && _updateFileVersion == update.latest;
+
+  /// Only on Windows. A phone may be on a paid connection, and elsewhere there
+  /// is no installer to run.
+  static bool autoDownloads = Platform.isWindows;
+
+  /// A few goes a launch: a tunnel coming up halfway cuts a download short.
+  int _autoTries = 0;
+  static const _autoTriesMost = 3;
+
+  Future<void> setAutoUpdate(bool on) async {
+    await Storage.I.setAutoUpdate(on);
+    notifyListeners();
+    if (on) unawaited(prepareUpdate());
+  }
+
+  /// Fetches the new build before anybody asks for it.
+  Future<void> prepareUpdate() async {
+    if (!autoDownloads || !Storage.I.autoUpdate) return;
+    if (!update.installable || updateReady || updateProgress != null) return;
+    if (_autoTries >= _autoTriesMost) return;
+    _autoTries++;
+    try {
+      await _fetchUpdate();
+    } catch (_) {
+      // Nobody asked for this one, so nobody is told. The button is there.
+    }
+    updateProgress = null;
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<File> _fetchUpdate() async {
+    final wanted = update;
+    updateProgress = 0;
+    notifyListeners();
+    final file = await UpdateService.downloaded(wanted) ??
+        await UpdateService.download(
+          wanted,
+          onProgress: (p, received, total) {
+            // A download reports every few kilobytes; the bar needs a hundred.
+            if (_disposed || (p - (updateProgress ?? 0)).abs() < 0.01) return;
+            updateProgress = p;
+            notifyListeners();
+          },
+        );
+    _updateFile = file;
+    _updateFileVersion = wanted.latest;
+    unawaited(UpdateService.tidy(keep: file));
+    return file;
+  }
+
   void dismissUpdateNotice() {
     updateNoticeDismissed = true;
     notifyListeners();
@@ -211,23 +360,17 @@ class AppState extends ChangeNotifier {
   /// installer cannot overwrite files this process still has open.
   Future<bool> installUpdate() async {
     if (!update.installable || updateProgress != null) return false;
-    updateProgress = 0;
     updateError = null;
-    notifyListeners();
     try {
-      final file = await UpdateService.download(
-        update,
-        onProgress: (p, received, total) {
-          updateProgress = p;
-          notifyListeners();
-        },
-      );
-      final quit = await UpdateService.install(file);
+      final file = updateReady ? _updateFile! : await _fetchUpdate();
+      final quit = await UpdateService.install(file, update);
       updateProgress = null;
       notifyListeners();
       return quit;
     } catch (e) {
       updateProgress = null;
+      // Whatever went wrong, the next go starts from a fresh look at the file.
+      _updateFile = null;
       updateError = '$e'.replaceFirst('Exception: ', '');
       notifyListeners();
       return false;
@@ -281,11 +424,26 @@ class AppState extends ChangeNotifier {
 
   bool get killSwitchEnabled => Storage.I.killSwitch;
 
+  /// Whether traffic is really being stopped while [killSwitchEngaged].
+  ///
+  /// Engaging is a decision; holding is something the engine has to manage, and
+  /// it can fail — the core that would do the blocking may be the thing that is
+  /// broken. The banner must say which of the two it is.
+  bool get trafficHeld {
+    final e = _engine;
+    return e is! DesktopVpnEngine || e.holdingClosed;
+  }
+
   /// Connect page layout. Detailed is the default.
   bool get detailedHome => Storage.I.detailedHome;
 
   Future<void> setDetailedHome(bool v) async {
     await Storage.I.setDetailedHome(v);
+    notifyListeners();
+  }
+
+  Future<void> setRealEarth(bool v) async {
+    await Storage.I.setRealEarth(v);
     notifyListeners();
   }
 
@@ -346,7 +504,8 @@ class AppState extends ChangeNotifier {
     }
     _leakChecking = true;
     try {
-      final exit = activeServer;
+      unawaited(checkExit());
+      final server = activeServer;
       final report = await LeakGuard.check(
         dnsEnabled: Storage.I.dnsGuard,
         ipv6Enabled: Storage.I.ipv6Guard,
@@ -354,16 +513,16 @@ class AppState extends ChangeNotifier {
         timezoneEnabled: Storage.I.timezoneGuard,
         lanEnabled: Storage.I.lanGuard,
         quicEnabled: Storage.I.quicGuard,
-        exitCountry: exit?.country,
-        // Where the panel says the request arrived from. Through a working
-        // tunnel that is the exit, not the user — which is exactly what the
-        // exit-IP guard is checking.
-        seenCountry: origin.country,
-        seenIp: origin.ip,
+        path: _probePath,
+        exitCountry: (exit?.country ?? '').isNotEmpty
+            ? exit!.country
+            : server?.country,
       );
       // The tunnel may have gone down while we were probing.
       if (isConnected) {
-        leaks = report;
+        // [checkExit] fills these in, sooner or later than the rest.
+        leaks = report.copyWith(
+            exitIp: leaks.exitIp, exitDetail: leaks.exitDetail);
         notifyListeners();
       }
     } finally {
@@ -371,9 +530,22 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// How the app's own probes travel — see [ProbePath].
+  ProbePath get _probePath {
+    if (!Storage.I.vpnMode) return ProbePath.proxy;
+    // Android always lets this app into the tunnel; the desktop core goes by
+    // the list alone.
+    final chosenOnly = !Platform.isAndroid &&
+        Storage.I.splitMode == SplitMode.onlyListed &&
+        Storage.I.splitApps.any((a) => a.trim().isNotEmpty);
+    return chosenOnly ? ProbePath.excluded : ProbePath.tunnel;
+  }
+
   void _startLeakWatch() {
     _leakTimer?.cancel();
     leaks = const LeakReport();
+    exit = null;
+    _exitSession++;
     notifyListeners();
     unawaited(checkLeaks());
     _leakTimer =
@@ -384,6 +556,16 @@ class AppState extends ChangeNotifier {
     _leakTimer?.cancel();
     _leakTimer = null;
     leaks = LeakReport.idle;
+    exit = null;
+    _exitSession++;
+  }
+
+  /// Ad blocking for the main connection. Applied at once: a switch that waits
+  /// for a reconnect looks like one that does nothing.
+  Future<void> setBlockAds(bool v) async {
+    await Storage.I.setBlockAds(v);
+    notifyListeners();
+    if (isConnected) await connect(server: activeServer);
   }
 
   Future<void> setGuard({
@@ -404,6 +586,11 @@ class AppState extends ChangeNotifier {
     // The guards live in the core's routing table, so they only change on a
     // reconnect. Re-probe so the panel stops claiming a stale result.
     if (isConnected) unawaited(checkLeaks());
+    // The SOCKS5 ports have no connect button that would pick this up later.
+    // The clock check is the only guard that is not part of a core's rules.
+    if ([dns, ipv6, webRtc, lan, quic].any((v) => v != null)) {
+      await _restartSocks(socksPool.activeIds);
+    }
   }
 
   Future<void> setKillSwitch(bool v) async {
@@ -418,7 +605,12 @@ class AppState extends ChangeNotifier {
 
   void _applyKillSwitchToEngine() {
     final e = _engine;
-    if (e is DesktopVpnEngine) e.killSwitch = Storage.I.killSwitch;
+    if (e is DesktopVpnEngine) {
+      e.killSwitch = Storage.I.killSwitch;
+      e.onHoldChanged = () {
+        if (!_disposed) notifyListeners();
+      };
+    }
   }
 
   /// The tunnel went down on its own. Hold traffic closed and start trying to
@@ -506,8 +698,12 @@ class AppState extends ChangeNotifier {
         _recovery?.cancel();
         _recovery = null;
         connectionError =
-            'Could not get the tunnel back. Traffic is still blocked — '
-            'reconnect, or turn the kill switch off to go without protection.';
+            trafficHeld
+                ? 'Could not get the tunnel back. Traffic is still blocked — '
+                    'reconnect, or turn the kill switch off to go without '
+                    'protection.'
+                : 'Could not get the tunnel back. Your traffic is not '
+                    'protected.';
         notifyListeners();
         return;
       }
@@ -611,6 +807,12 @@ class AppState extends ChangeNotifier {
     if (result.latest != update.latest) updateNoticeDismissed = false;
     update = result;
     notifyListeners();
+    if (result.available) {
+      unawaited(prepareUpdate());
+    } else if (result.latest.isNotEmpty) {
+      // Up to date: the installer that got us here is no longer needed.
+      unawaited(UpdateService.tidy());
+    }
   }
 
   /// True when VPN (TUN) mode is selected on desktop but the process is not
@@ -696,6 +898,7 @@ class AppState extends ChangeNotifier {
     // keeps colouring pins that went away.
     final live = all.map((s) => s.id).toSet();
     pings.removeWhere((id, _) => !live.contains(id));
+    _dropGoneSocksProxies();
     unawaited(checkForUpdate());
   }
 
@@ -719,13 +922,14 @@ class AppState extends ChangeNotifier {
   /// Adds a panel account. Several can be signed in at once; the first one
   /// becomes the primary and supplies the quota display.
   Future<bool> login(String baseUrl, String username, String password,
-      {required bool remember}) async {
+      {required bool remember, bool allowPlaintext = false}) async {
     busy = true;
     authError = null;
     authFailure = null;
     notifyListeners();
 
-    final error = await sources.addAccount(baseUrl, username, password);
+    final error = await sources.addAccount(baseUrl, username, password,
+        allowPlaintext: allowPlaintext);
     busy = false;
 
     if (error != null) {
@@ -977,6 +1181,7 @@ class AppState extends ChangeNotifier {
         lanGuard: Storage.I.lanGuard,
         quicGuard: Storage.I.quicGuard,
         appRoutes: _activeAppRoutes,
+        coresBeside: supportsSocksProxies && socksProxies.isNotEmpty,
       );
 
   // ── Per-app tunnels ────────────────────────────────────────────────────────
@@ -1090,6 +1295,139 @@ class AppState extends ChangeNotifier {
   Future<void> stopAllBindings() =>
       stopBindings(appBindings.map((b) => b.id).toList());
 
+  // ── SOCKS5 ports ───────────────────────────────────────────────────────────
+
+  /// Local ports with a location of their own. They run whether or not the
+  /// main tunnel does, and only while the app is open.
+  List<SocksProxy> get socksProxies => Storage.I.socksProxies;
+
+  bool get supportsSocksProxies => !Platform.isAndroid;
+
+  /// Locations the desktop core can carry.
+  List<ServerConfig> get socksServers =>
+      servers.where(SingBoxConfigBuilder.supports).toList();
+
+  ServerConfig? socksServerOf(SocksProxy p) {
+    for (final s in servers) {
+      if (s.uid == p.serverUid) return s;
+    }
+    return null;
+  }
+
+  /// Why [port] cannot be given to the port row [id], or null when it can.
+  String? socksPortProblem(int? port, {String? id}) {
+    if (port == null || port < 1024 || port > 65535) {
+      return 'Enter a port between 1024 and 65535.';
+    }
+    if (port == Storage.I.socksPort || port == Storage.I.httpPort) {
+      return 'Port $port belongs to the main connection.';
+    }
+    // The main core's control API with the two it falls back to, and the port
+    // that tells a second copy of the app to stand down.
+    if ((port >= 19090 && port <= 19092) || port == SingleInstance.port) {
+      return 'Port $port is used by the app itself.';
+    }
+    if (socksProxies.any((p) => p.port == port && p.id != id)) {
+      return 'Port $port is already in your list.';
+    }
+    return null;
+  }
+
+  /// The next [count] usable ports, counting up from [from].
+  List<int> freeSocksPorts(int from, int count) => [
+        for (var p = from; p <= 65535; p++)
+          if (socksPortProblem(p) == null) p,
+      ].take(count).toList();
+
+  /// Adds one port per entry of [ports], handing out [servers] in turn.
+  Future<void> addSocksProxies(List<int> ports, List<ServerConfig> servers,
+      {bool blockAds = false}) async {
+    final stamp = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+    await Storage.I.setSocksProxies([
+      ...socksProxies,
+      for (var i = 0; i < ports.length; i++)
+        SocksProxy(
+          id: '$stamp$i',
+          port: ports[i],
+          serverUid: servers[i % servers.length].uid,
+          blockAds: blockAds,
+        ),
+    ]);
+    notifyListeners();
+  }
+
+  /// Changes a row's port or location. A running one restarts to pick it up.
+  Future<void> updateSocksProxy(String id,
+      {int? port, ServerConfig? server}) async {
+    await Storage.I.setSocksProxies([
+      for (final p in socksProxies)
+        p.id == id ? p.copyWith(port: port, serverUid: server?.uid) : p,
+    ]);
+    notifyListeners();
+    // A stopped one drops the error that belonged to the old setting.
+    await (socksPool.isActive(id) ? startSocksProxy(id) : stopSocksProxy(id));
+  }
+
+  /// Switches ad blocking for the ports [ids]. Running ones restart, because a
+  /// core only reads its rules when it starts.
+  Future<void> setSocksAdBlock(Iterable<String> ids, bool on) async {
+    final changed = {
+      for (final p in socksProxies)
+        if (p.blockAds != on && ids.contains(p.id)) p.id,
+    };
+    await Storage.I.setSocksProxies([
+      for (final p in socksProxies)
+        changed.contains(p.id) ? p.copyWith(blockAds: on) : p,
+    ]);
+    notifyListeners();
+    await _restartSocks(changed);
+  }
+
+  Future<void> _restartSocks(Iterable<String> ids) => Future.wait([
+        for (final id in ids)
+          if (socksPool.isActive(id)) startSocksProxy(id),
+      ]);
+
+  Future<void> removeSocksProxy(String id) async {
+    await Storage.I.setSocksProxies(
+        socksProxies.where((p) => p.id != id).toList());
+    notifyListeners();
+    await socksPool.remove(id);
+    _used.remove(id);
+    await _saveUsed();
+  }
+
+  Future<void> startSocksProxy(String id) async {
+    final p = socksProxies.firstWhere((p) => p.id == id);
+    final server = socksServerOf(p);
+    if (server == null) {
+      return socksPool.fail(id, 'This location is gone. Pick another one.');
+    }
+    if (!canConnectTo(server)) {
+      return socksPool.fail(
+          id, blockedReasonFor(server) ?? 'Your account is not active.');
+    }
+    await socksPool.start(p, server, engineOptions);
+  }
+
+  Future<void> stopSocksProxy(String id) => socksPool.stop(id);
+
+  Future<void> startAllSocksProxies() => Future.wait([
+        for (final p in socksProxies)
+          if (!socksPool.isActive(p.id)) startSocksProxy(p.id),
+      ]);
+
+  /// Same rule as [_dropActiveIfGone]: signing out must not leave a tunnel
+  /// running on the account that was just removed.
+  void _dropGoneSocksProxies() {
+    for (final p in socksProxies) {
+      if (socksPool.isActive(p.id) && socksServerOf(p) == null) {
+        unawaited(
+            socksPool.fail(p.id, 'This location is gone. Pick another one.'));
+      }
+    }
+  }
+
   /// Routes live in the core's config, so a change only takes effect on a
   /// restart. Done here rather than left to the user: a binding that silently
   /// does nothing until the next reconnect is worse than a two-second blip.
@@ -1198,6 +1536,8 @@ class AppState extends ChangeNotifier {
     _recovery = null;
     _heartbeat?.cancel();
     _heartbeat = null;
+    await socksPool.shutdown();
+    await _saveUsed();
     final e = _engine;
     if (e is DesktopVpnEngine) {
       await e.shutdown();
@@ -1313,12 +1653,7 @@ class AppState extends ChangeNotifier {
       unawaited(refreshSelectedPing());
       _startLeakWatch();
       // Ask the panel again now that our own requests go through the tunnel.
-      // "you" is the exit address the connect page shows and the leak guard
-      // compares against, and until this lands it is still whatever we were
-      // seen as before connecting — which is the user's real IP.
-      unawaited(refresh(silent: true).then((_) {
-        if (isConnected) unawaited(checkLeaks());
-      }));
+      unawaited(refresh(silent: true));
     }
     if (s == VpnState.disconnected || s == VpnState.error) {
       _stopLeakWatch();
@@ -1357,11 +1692,26 @@ class AppState extends ChangeNotifier {
   }
 
   void _onVpnStats(VpnStats s) {
+    // Totals start over with every connection. The first sample of a tunnel
+    // the app was opened into covers bytes that were counted at the time.
+    final last = _lastStats;
+    _lastStats = s;
+    if (last != null || !adoptedTunnel) {
+      final up = s.uploadTotal - (last?.uploadTotal ?? 0);
+      final down = s.downloadTotal - (last?.downloadTotal ?? 0);
+      if (up < 0 || down < 0) {
+        _countTraffic('main', s.uploadTotal, s.downloadTotal);
+      } else if (up > 0 || down > 0) {
+        _countTraffic('main', up, down);
+      }
+    }
     vpnStats = s;
     _push(downHistory, s.downloadSpeed.toDouble());
     _push(upHistory, s.uploadSpeed.toDouble());
     notifyListeners();
   }
+
+  VpnStats? _lastStats;
 
   static void _push(List<double> history, double value) {
     history.add(value);
@@ -1384,6 +1734,7 @@ class AppState extends ChangeNotifier {
     _stateSub?.cancel();
     _statsSub?.cancel();
     _engine.dispose();
+    socksPool.dispose();
     sources.dispose();
     super.dispose();
   }

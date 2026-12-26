@@ -14,10 +14,15 @@ import 'package:path_provider/path_provider.dart';
 ///  * killing the app window left the core running forever — the pid is
 ///    written to disk and swept on the next launch.
 class ProcessGuard {
-  ProcessGuard({required this.name});
+  ProcessGuard({required this.name, String? pidName})
+      : pidName = pidName ?? name;
 
-  /// Used for the pid file name and for the orphan sweep.
+  /// The process image name, checked before anything is killed by pid.
   final String name;
+
+  /// Names the pid file. Guards that run the same core side by side each need
+  /// their own, as `<name>-<something>`, which [sweepOrphans] finds by itself.
+  final String pidName;
 
   Process? _proc;
   int? _pid;
@@ -79,13 +84,24 @@ class ProcessGuard {
   static Future<void> sweepOrphans(Iterable<String> names) async {
     for (final name in names) {
       try {
-        final f = await _pidFile(name);
-        if (!await f.exists()) continue;
-        final pid = int.tryParse((await f.readAsString()).trim());
-        if (pid != null && pid > 0) {
-          await _killTree(pid, expectedName: name);
+        final dir = await getApplicationSupportDirectory();
+        await for (final f in dir.list()) {
+          if (f is! File) continue;
+          final file = f.uri.pathSegments.last;
+          if (file != '$name.pid' &&
+              !(file.startsWith('$name-') && file.endsWith('.pid'))) {
+            continue;
+          }
+          // One at a time: a file that cannot be read or removed must not
+          // keep the cores behind the others alive.
+          try {
+            final pid = int.tryParse((await f.readAsString()).trim());
+            if (pid != null && pid > 0) {
+              await _killTree(pid, expectedName: name);
+            }
+            await f.delete();
+          } catch (_) {}
         }
-        await f.delete();
       } catch (_) {
         // A failed sweep must never stop the app from starting.
       }
@@ -114,7 +130,7 @@ class ProcessGuard {
     _pid = proc.pid;
 
     try {
-      final f = await _pidFile(name);
+      final f = await _pidFile(pidName);
       await f.writeAsString('${proc.pid}', flush: true);
     } catch (_) {
       // Not fatal — we still hold the handle for this session.
@@ -188,7 +204,7 @@ class ProcessGuard {
 
   Future<void> _clearPidFile() async {
     try {
-      final f = await _pidFile(name);
+      final f = await _pidFile(pidName);
       if (await f.exists()) await f.delete();
     } catch (_) {}
   }

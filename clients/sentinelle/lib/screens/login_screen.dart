@@ -72,7 +72,9 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     FocusScope.of(context).unfocus();
-    await widget.state.login(
+    await loginAskingAboutPlaintext(
+      context,
+      widget.state,
       _server.text,
       _user.text,
       _pass.text,
@@ -398,6 +400,55 @@ class _LoginScreenState extends State<LoginScreen> {
     // to do in the first place.
     await _submit();
   }
+}
+
+/// Signs in, and asks first when the panel can only be reached unencrypted.
+///
+/// Plenty of panels are a bare `address:port` with no certificate, so refusing
+/// them outright would lock their users out. Sending the password there without
+/// a word is what used to happen; now it is the user's decision.
+Future<bool> loginAskingAboutPlaintext(
+  BuildContext context,
+  AppState state,
+  String baseUrl,
+  String username,
+  String password, {
+  required bool remember,
+}) async {
+  if (await state.login(baseUrl, username, password, remember: remember)) {
+    return true;
+  }
+  final panel = state.sources.plaintextPanel;
+  if (panel == null || !context.mounted) return false;
+
+  final agreed = await showDialog<bool>(
+    context: context,
+    builder: (dialog) => AlertDialog(
+      backgroundColor: VeilColors.surface,
+      title: Text('Sign in without encryption?',
+          style: VeilText.display(size: 17, weight: 600)),
+      content: Text(
+        '$panel does not support https. Anyone on the network between you and '
+        'the panel could read your username and password.\n\n'
+        'Ask your provider for an https address if you can.',
+        style: VeilText.ui(size: 13, color: VeilColors.text2, height: 1.5),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialog, false),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(dialog, true),
+          child: Text('Sign in anyway',
+              style: TextStyle(color: VeilColors.danger)),
+        ),
+      ],
+    ),
+  );
+  if (agreed != true) return false;
+  return state.login(panel, username, password,
+      remember: remember, allowPlaintext: true);
 }
 
 /// A way into the app that is not a panel account.

@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
@@ -121,6 +122,8 @@ class MapCanvas extends StatefulWidget {
     this.zoomExtra = 1.0,
     this.padding = EdgeInsets.zero,
     this.flyToSelection = false,
+    this.followConnection = false,
+    this.focusY = 0.5,
     this.cover = false,
     this.maxCrop = 0.0,
     this.fitPoints = const [],
@@ -171,6 +174,14 @@ class MapCanvas extends StatefulWidget {
   /// Eases the viewport so home and the selected node are both in frame.
   final bool flyToSelection;
 
+  /// Moves in on the route while a connection is being made and back out when
+  /// it ends.
+  final bool followConnection;
+
+  /// How far down the box a flight ends up centred. Less than half where
+  /// panels cover the bottom.
+  final double focusY;
+
   @override
   State<MapCanvas> createState() => _MapCanvasState();
 }
@@ -184,6 +195,9 @@ class _MapCanvasState extends State<MapCanvas> with TickerProviderStateMixin {
   late final AnimationController _clock;
   late final AnimationController _intro;
   late final AnimationController _arc;
+
+  /// The wave that runs out from a server the moment it is reached.
+  late final AnimationController _burst;
 
   /// Viewport transform applied on top of the fitted projection.
   double _k = 1;
@@ -217,6 +231,11 @@ class _MapCanvasState extends State<MapCanvas> with TickerProviderStateMixin {
       vsync: this,
       duration: const Duration(milliseconds: 900),
     );
+    _burst = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1600),
+      value: 1,
+    );
     if (widget.arc != ArcState.none) _arc.forward();
   }
 
@@ -240,12 +259,28 @@ class _MapCanvasState extends State<MapCanvas> with TickerProviderStateMixin {
       }
     }
     if (changed && widget.flyToSelection) _flyToSelection();
+    if (old.arc != widget.arc) {
+      if (widget.arc == ArcState.connected) _burst.forward(from: 0);
+      if (widget.followConnection) {
+        final going = widget.arc == ArcState.connecting ||
+            widget.arc == ArcState.connected;
+        final was = old.arc == ArcState.connecting ||
+            old.arc == ArcState.connected;
+        if (going && !was) _flyToSelection();
+        if (was && !going) _resetView();
+      }
+    } else if (changed &&
+        widget.followConnection &&
+        widget.arc == ArcState.connected) {
+      _flyToSelection();
+    }
   }
 
   @override
   void dispose() {
     _fly?.dispose();
     _arc.dispose();
+    _burst.dispose();
     _intro.dispose();
     _clock.dispose();
     super.dispose();
@@ -343,26 +378,30 @@ class _MapCanvasState extends State<MapCanvas> with TickerProviderStateMixin {
         _pan = Offset.lerp(fromPan, toPan, t)!;
       });
     });
-    c.forward().whenComplete(c.dispose);
+    c.forward().whenComplete(() {
+      if (!identical(_fly, c)) return;
+      _fly = null;
+      c.dispose();
+    });
     _fly = c;
   }
 
   void _flyToSelection() {
-    final home = widget.home;
     final node = _selected;
-    if (home == null || node == null || _size.isEmpty) return;
+    if (node == null || _size.isEmpty) return;
     final base = _projection;
-    final a = base.projectPoint(home);
     final b = base.projectPoint(node.coords);
+    final a = widget.home == null ? b : base.projectPoint(widget.home!);
     final span = math.max((a.dx - b.dx).abs(), (a.dy - b.dy).abs());
     final k = span <= 1
         ? 2.4
-        : (math.min(_size.width, _size.height) * 0.62 / span)
-            .clamp(_minK, 2.6);
+        : (math.min(_size.width, _size.height) * 0.5 / span)
+            .clamp(_minK, 2.6)
+            .toDouble();
     final centre = Offset((a.dx + b.dx) / 2, (a.dy + b.dy) / 2);
     _animateTo(
-      k.toDouble(),
-      Offset(_size.width / 2, _size.height / 2) - centre * k.toDouble(),
+      k,
+      Offset(_size.width / 2, _size.height * widget.focusY) - centre * k,
     );
   }
 
@@ -411,9 +450,29 @@ class _MapCanvasState extends State<MapCanvas> with TickerProviderStateMixin {
           _base = null;
         }
 
-        Widget canvas = RepaintBoundary(
+        // The land is thousands of points and rarely moves, so it is kept
+        // apart from what is redrawn on every frame.
+        final land = RepaintBoundary(
           child: AnimatedBuilder(
-            animation: Listenable.merge([_clock, _intro, _arc]),
+            animation: _intro,
+            builder: (context, _) => CustomPaint(
+              size: Size.infinite,
+              painter: _LandPainter(
+                projection: _projection,
+                k: _k,
+                pan: _pan,
+                intro: _intro.value,
+                reducedMotion: _reducedMotion,
+                soft: !widget.cover,
+                colours: (VeilColors.bg, VeilColors.land, VeilColors.tint(1)),
+              ),
+            ),
+          ),
+        );
+
+        final overlay = RepaintBoundary(
+          child: AnimatedBuilder(
+            animation: Listenable.merge([_clock, _arc, _burst]),
             builder: (context, _) => CustomPaint(
               size: Size.infinite,
               painter: _MapPainter(
@@ -428,12 +487,13 @@ class _MapCanvasState extends State<MapCanvas> with TickerProviderStateMixin {
                 arcProgress: _arc.value,
                 showLabels: widget.showLabels,
                 clockMs: _clock.value * _clockSeconds * 1000,
-                intro: _intro.value,
+                burst: _burst.value,
                 reducedMotion: _reducedMotion,
               ),
             ),
           ),
         );
+        Widget canvas = Stack(fit: StackFit.expand, children: [land, overlay]);
 
         canvas = MouseRegion(
           onHover: widget.showTooltip
@@ -496,7 +556,7 @@ class _MapCanvasState extends State<MapCanvas> with TickerProviderStateMixin {
             children: [
               Positioned.fill(child: canvas),
               if (hovered != null && widget.showTooltip)
-                _Tooltip(node: hovered, at: _toScreen(hovered.coords)),
+                MapTooltip(node: hovered, at: _toScreen(hovered.coords)),
               if (widget.showZoomControls && widget.interactive)
                 Positioned(
                   top: 14,
@@ -519,89 +579,73 @@ class _MapCanvasState extends State<MapCanvas> with TickerProviderStateMixin {
 
 // ── Painter ──────────────────────────────────────────────────────────────────
 
-class _MapPainter extends CustomPainter {
-  _MapPainter({
+class _LandPainter extends CustomPainter {
+  _LandPainter({
     required this.projection,
     required this.k,
     required this.pan,
-    required this.nodes,
-    required this.home,
-    required this.selectedId,
-    required this.hoverId,
-    required this.arcState,
-    required this.arcProgress,
-    required this.showLabels,
-    required this.clockMs,
     required this.intro,
     required this.reducedMotion,
+    required this.soft,
+    required this.colours,
   });
 
   final NaturalEarth projection;
   final double k;
   final Offset pan;
-  final List<MapNode> nodes;
-  final LonLat? home;
-  final Object? selectedId;
-  final Object? hoverId;
-  final ArcState arcState;
-  final double arcProgress;
-  final bool showLabels;
-  final double clockMs;
   final double intro;
   final bool reducedMotion;
+
+  /// Lets the map run out into the page instead of ending at a hard edge.
+  final bool soft;
+
+  /// Only compared, so a change of theme repaints.
+  final Object colours;
 
   Offset _p(LonLat c) => projection.projectPoint(c) * k + pan;
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.clipRect(Offset.zero & size);
-
-    // The stage paints its own backdrop so it reads the same wherever it is
-    // embedded, with the mockup's soft glow behind the northern hemisphere.
-    canvas.drawRect(Offset.zero & size, Paint()..color = VeilColors.bg);
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()
-        ..shader = RadialGradient(
-          center: const Alignment(0, -0.64),
-          radius: 0.9,
-          colors: [
-            VeilColors.tint(0.028),
-            VeilColors.tint(0),
-          ],
-        ).createShader(Offset.zero & size),
-    );
+    final box = Offset.zero & size;
+    canvas.clipRect(box);
+    if (soft) {
+      canvas.saveLayer(box, Paint());
+    } else {
+      canvas.drawRect(box, Paint()..color = VeilColors.bg);
+    }
 
     // The world is fitted to the landmasses, so the equator is wider than the
     // frame. Clipping the graticule and land to the globe keeps low-latitude
     // meridians from running off as straight lines across the whole canvas.
-    final sphere = Path();
-    var first = true;
-    for (final c in sphereOutline()) {
-      final o = _p(c);
-      first ? sphere.moveTo(o.dx, o.dy) : sphere.lineTo(o.dx, o.dy);
-      first = false;
-    }
-    sphere.close();
-
+    final sphere = Path()
+      ..addPolygon([for (final c in sphereOutline()) _p(c)], true);
     canvas.save();
     canvas.clipPath(sphere);
     _paintGraticule(canvas);
     _paintLand(canvas);
     canvas.restore();
 
-    canvas.drawPath(
-      sphere,
-      Paint()
-        ..color = VeilColors.tint(0.07)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.8,
-    );
-
-    _paintArc(canvas);
-    _paintHome(canvas);
-    _paintNodes(canvas);
-    if (showLabels) _paintLabels(canvas);
+    if (!soft) return;
+    for (final (from, to, edge) in [
+      (Alignment.centerLeft, Alignment.centerRight, 0.09),
+      (Alignment.topCenter, Alignment.bottomCenter, 0.12),
+    ]) {
+      canvas.drawRect(
+        box,
+        Paint()
+          ..blendMode = BlendMode.dstIn
+          ..shader = LinearGradient(
+            begin: from,
+            end: to,
+            colors: const [
+              Color(0x00000000), Color(0xFF000000),
+              Color(0xFF000000), Color(0x00000000),
+            ],
+            stops: [0, edge, 1 - edge, 1],
+          ).createShader(box),
+      );
+    }
+    canvas.restore();
   }
 
   void _paintGraticule(Canvas canvas) {
@@ -661,65 +705,179 @@ class _MapPainter extends CustomPainter {
     }
   }
 
+  @override
+  bool shouldRepaint(_LandPainter old) =>
+      old.projection != projection ||
+      old.k != k ||
+      old.pan != pan ||
+      old.intro != intro ||
+      old.soft != soft ||
+      old.colours != colours;
+}
+
+class _MapPainter extends CustomPainter {
+  _MapPainter({
+    required this.projection,
+    required this.k,
+    required this.pan,
+    required this.nodes,
+    required this.home,
+    required this.selectedId,
+    required this.hoverId,
+    required this.arcState,
+    required this.arcProgress,
+    required this.showLabels,
+    required this.clockMs,
+    required this.burst,
+    required this.reducedMotion,
+  });
+
+  final NaturalEarth projection;
+  final double k;
+  final Offset pan;
+  final List<MapNode> nodes;
+  final LonLat? home;
+  final Object? selectedId;
+  final Object? hoverId;
+  final ArcState arcState;
+  final double arcProgress;
+  final bool showLabels;
+  final double clockMs;
+  final double burst;
+  final bool reducedMotion;
+
+  Offset _p(LonLat c) => projection.projectPoint(c) * k + pan;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.clipRect(Offset.zero & size);
+    _paintSignal(canvas);
+    _paintArc(canvas);
+    _paintHome(canvas);
+    _paintNodes(canvas);
+    if (showLabels) _paintLabels(canvas);
+  }
+
+  /// Rings searching out from the server while connecting, and one wave when
+  /// it is reached.
+  void _paintSignal(Canvas canvas) {
+    final sel = _selectedNode;
+    if (sel == null || reducedMotion) return;
+    final o = _p(sel.coords);
+    void ring(double t, double reach, Color colour, double width) {
+      final fade = (1 - t) * (1 - t);
+      canvas.drawCircle(
+          o, reach * t, Paint()..color = colour.withValues(alpha: 0.10 * fade));
+      canvas.drawCircle(
+        o,
+        reach * t,
+        Paint()
+          ..color = colour.withValues(alpha: 0.75 * fade)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = width,
+      );
+    }
+
+    if (arcState == ArcState.connecting) {
+      for (var i = 0; i < 3; i++) {
+        ring(((clockMs + i * 800) % 2400) / 2400, 78, VeilColors.warn, 1.4);
+      }
+    } else if (arcState == ArcState.connected && burst < 1) {
+      for (final late in const [0.0, 0.18, 0.36]) {
+        final t = ((burst - late) / (1 - late)).clamp(0.0, 1.0);
+        if (t > 0) {
+          ring(Curves.easeOutCubic.transform(t), 210, VeilColors.accent, 2);
+        }
+      }
+    }
+  }
+
   void _paintArc(Canvas canvas) {
     final h = home;
     final sel = _selectedNode;
     if (h == null || sel == null || arcState == ArcState.none) return;
 
-    final pts = greatCircle(h, sel.coords).map(_p).toList();
-    if (pts.length < 2) return;
+    final a = _p(h), b = _p(sel.coords);
+    final span = (b - a).distance;
+    if (span < 1) return;
+    // Lifted off the surface, so a short hop still reads as a journey.
+    final top = (a + b) / 2 - Offset(0, math.max(26, span * 0.28));
+    final path = Path()
+      ..moveTo(a.dx, a.dy)
+      ..quadraticBezierTo(top.dx, top.dy, b.dx, b.dy);
+    final metric = path.computeMetrics().first;
+    final drawn =
+        reducedMotion ? 1.0 : Curves.easeInOutCubic.transform(arcProgress);
 
-    final path = Path()..moveTo(pts.first.dx, pts.first.dy);
-    for (final p in pts.skip(1)) {
-      path.lineTo(p.dx, p.dy);
+    Paint line(Color from, Color to, double width) => Paint()
+      ..shader = ui.Gradient.linear(a, b, [from, to])
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width
+      ..strokeCap = StrokeCap.round;
+
+    if (arcState != ArcState.connected) {
+      // Dashes, running towards the server while it is being reached.
+      final connecting = arcState == ArcState.connecting;
+      final colour = connecting ? VeilColors.warn : VeilColors.muted;
+      final paint = line(colour.withValues(alpha: 0.35),
+          colour.withValues(alpha: connecting ? 1 : 0.6), connecting ? 2 : 1.3);
+      const dash = 6.0, step = 13.0;
+      final shift =
+          connecting && !reducedMotion ? clockMs / 1000 * 52 % step : 0.0;
+      for (var d = shift - step; d < metric.length * drawn; d += step) {
+        final to = math.min(d + dash, metric.length * drawn);
+        if (to > 0) {
+          canvas.drawPath(metric.extractPath(math.max(0, d), to), paint);
+        }
+      }
+      if (connecting && !reducedMotion) {
+        _comet(canvas, metric, (clockMs % 1200) / 1200, VeilColors.warn);
+      }
+      return;
     }
 
-    final metric = path.computeMetrics().first;
-    final drawn = reducedMotion ? 1.0 : arcProgress;
     final visible = metric.extractPath(0, metric.length * drawn);
-
-    final connecting = arcState == ArcState.connecting;
-    final pulse = connecting && !reducedMotion
-        ? 0.55 + 0.45 * (0.5 + 0.5 * math.sin(clockMs / 1000 * math.pi))
-        : 1.0;
-
     canvas.drawPath(
       visible,
-      Paint()
-        ..shader = LinearGradient(
-          colors: connecting
-              ? [
-                  VeilColors.warn.withValues(alpha: 0.25 * pulse),
-                  VeilColors.warn.withValues(alpha: pulse),
-                ]
-              : [
-                  VeilColors.info.withValues(alpha: 0.25),
-                  VeilColors.accent,
-                  VeilColors.accentHi,
-                ],
-          stops: connecting ? null : const [0.0, 0.45, 1.0],
-        ).createShader(Rect.fromPoints(pts.first, pts.last))
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round,
+      line(VeilColors.info.withValues(alpha: 0.12),
+          VeilColors.accent.withValues(alpha: 0.35), 7)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
     );
+    canvas.drawPath(visible, line(VeilColors.info, VeilColors.accentHi, 2));
 
-    // Packet dot: only once the line has finished drawing, on a 2.4 s loop.
-    if (reducedMotion || drawn < 1 || arcState != ArcState.connected) return;
-    final phase = (clockMs % 2400) / 2400;
-    if (phase > 0.625) return; // 1.5 s of travel, then a pause
-    final t = Curves.easeInOut.transform((phase / 0.625).clamp(0.0, 1.0));
-    final tan = metric.getTangentForOffset(metric.length * t);
-    if (tan == null) return;
+    // Traffic: out and back, never in step with each other.
+    if (reducedMotion || drawn < 1) return;
+    _comet(canvas, metric, (clockMs % 2400) / 2400, VeilColors.accentHi);
+    _comet(canvas, metric, ((clockMs + 1200) % 2400) / 2400,
+        VeilColors.accentHi);
+    _comet(canvas, metric, 1 - ((clockMs + 700) % 3000) / 3000,
+        VeilColors.info, back: true);
+  }
+
+  void _comet(Canvas canvas, ui.PathMetric metric, double t, Color colour,
+      {bool back = false}) {
+    // Fades at both ends, so nothing pops up or vanishes.
+    final alpha = (math.min(t, 1 - t) * 8).clamp(0.0, 1.0);
+    final at = metric.length * t;
+    for (var i = 7; i >= 0; i--) {
+      final d = back ? at + i * 3.2 : at - i * 3.2;
+      final p = metric.getTangentForOffset(d.clamp(0.0, metric.length));
+      if (p == null) continue;
+      canvas.drawCircle(
+        p.position,
+        2.8 * (1 - i / 9),
+        Paint()..color = colour.withValues(alpha: alpha * (1 - i / 8)),
+      );
+    }
+    final head = metric.getTangentForOffset(at);
+    if (head == null) return;
     canvas.drawCircle(
-      tan.position,
-      5,
+      head.position,
+      6,
       Paint()
-        ..color = VeilColors.accent.withValues(alpha: 0.35)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+        ..color = colour.withValues(alpha: 0.4 * alpha)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
     );
-    canvas.drawCircle(tan.position, 2.6, Paint()..color = VeilColors.accentHi);
   }
 
   MapNode? get _selectedNode {
@@ -850,23 +1008,55 @@ class _MapPainter extends CustomPainter {
     }
   }
 
+  /// One name per spot. Servers in one city sit on top of each other, and
+  /// their names did too.
   void _paintLabels(Canvas canvas) {
-    for (final n in nodes) {
-      if (n.dimmed || n.label.isEmpty) continue;
-      final o = _p(n.coords);
-      _text(
+    final left = [
+      for (final n in nodes)
+        if (!n.dimmed && n.label.isNotEmpty) (node: n, at: _p(n.coords)),
+    ]..sort((a, b) => _rank(b.node) - _rank(a.node));
+    final taken = <Rect>[
+      if (home != null)
+        Rect.fromCenter(
+            center: _p(home!).translate(0, -18), width: 30, height: 14),
+    ];
+    while (left.isNotEmpty) {
+      final first = left.removeAt(0);
+      var more = 0;
+      left.removeWhere((o) {
+        final same = (o.at - first.at).distance < 44;
+        if (same) more++;
+        return same;
+      });
+      final n = first.node;
+      final selected = n.id == selectedId;
+      final name = n.label.length > 24
+          ? '${n.label.substring(0, 23).trimRight()}…'
+          : n.label;
+      final box = _text(
         canvas,
-        n.label.toUpperCase(),
-        o.translate(0, n.id == selectedId ? -20 : -15),
-        n.id == selectedId ? VeilColors.accentHi : VeilColors.text2,
+        more == 0 ? name.toUpperCase() : '${name.toUpperCase()}  +$more',
+        first.at.translate(0, selected ? -20 : -15),
+        selected ? VeilColors.accentHi : VeilColors.text2,
         9.5,
+        unless: selected ? const [] : taken,
       );
+      if (box != null) taken.add(box);
     }
   }
 
+  int _rank(MapNode n) => n.id == selectedId
+      ? 2
+      : n.id == hoverId
+          ? 1
+          : 0;
+
   /// Outlined text, so labels stay readable over land and sea alike — the
   /// mockup gets this from SVG `paint-order: stroke`.
-  void _text(Canvas canvas, String s, Offset at, Color colour, double size) {
+  ///
+  /// Returns the space it took, or null when that would cover one of [unless].
+  Rect? _text(Canvas canvas, String s, Offset at, Color colour, double size,
+      {List<Rect> unless = const []}) {
     TextPainter builder(TextStyle style) => TextPainter(
           text: TextSpan(text: s, style: style),
           textDirection: TextDirection.ltr,
@@ -882,8 +1072,11 @@ class _MapPainter extends CustomPainter {
     final fill = builder(VeilText.mono(size: size, weight: 600, color: colour));
 
     final origin = Offset(at.dx - fill.width / 2, at.dy - fill.height);
+    final box = (origin & fill.size).inflate(3);
+    if (unless.any(box.overlaps)) return null;
     outline.paint(canvas, origin);
     fill.paint(canvas, origin);
+    return box;
   }
 
   @override
@@ -892,8 +1085,9 @@ class _MapPainter extends CustomPainter {
 
 // ── Chrome ───────────────────────────────────────────────────────────────────
 
-class _Tooltip extends StatelessWidget {
-  const _Tooltip({required this.node, required this.at});
+/// The card that names a server under the pointer.
+class MapTooltip extends StatelessWidget {
+  const MapTooltip({super.key, required this.node, required this.at});
 
   final MapNode node;
   final Offset at;

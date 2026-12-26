@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui';
 
 /// Country outlines for the map views.
@@ -341,9 +342,31 @@ List<List<LonLat>> _decode() {
       y += _int(token.substring(dot + 1));
       points.add(Offset(x / 100, y / 100));
     }
-    rings.add(points);
+    rings.addAll(_acrossDateLine(points));
   }
   return rings;
+}
+
+/// Russia and Fiji lie on both sides of the 180th meridian, and joined up as
+/// they are stored they draw a line across the entire map. Such a ring is made
+/// continuous and returned twice, a world apart: the globe's outline cuts off
+/// the half that does not belong on either side.
+List<List<LonLat>> _acrossDateLine(List<LonLat> ring) {
+  var turn = 0.0;
+  final joined = [ring.first];
+  for (var i = 1; i < ring.length; i++) {
+    final step = ring[i].dx - ring[i - 1].dx;
+    if (step > 180) turn -= 360;
+    if (step < -180) turn += 360;
+    joined.add(ring[i].translate(turn, 0));
+  }
+  final left = joined.map((p) => p.dx).reduce(math.min);
+  final right = joined.map((p) => p.dx).reduce(math.max);
+  return [
+    joined,
+    if (right > 180) [for (final p in joined) p.translate(-360, 0)],
+    if (left < -180) [for (final p in joined) p.translate(360, 0)],
+  ];
 }
 
 int _int(String s) => s.startsWith('-')

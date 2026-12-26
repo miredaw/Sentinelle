@@ -106,13 +106,60 @@ class XrayConfigBuilder {
     'ff00::/8',
   ];
 
-  static const _adKeywords = <String>[
+  /// The large networks only. The desktop's full list is a sing-box file, and
+  /// 170,000 names written into the config are too much for a phone.
+  static const _adDomains = <String>[
     'doubleclick',
     'googlesyndication',
     'googleadservices',
     'adservice',
     'adnxs',
     'scorecardresearch',
+    'domain:google-analytics.com',
+    'domain:app-measurement.com',
+    'domain:amazon-adsystem.com',
+    'domain:taboola.com',
+    'domain:outbrain.com',
+    'domain:criteo.com',
+    'domain:criteo.net',
+    'domain:rubiconproject.com',
+    'domain:pubmatic.com',
+    'domain:openx.net',
+    'domain:casalemedia.com',
+    'domain:smaato.net',
+    'domain:hotjar.com',
+    'domain:unityads.unity3d.com',
+    'domain:applovin.com',
+    'domain:vungle.com',
+    'domain:inmobi.com',
+    'domain:adcolony.com',
+    'domain:chartboost.com',
+    'domain:startappservice.com',
+    'domain:mopub.com',
+    'domain:popads.net',
+    'domain:popcash.net',
+    'domain:propellerads.com',
+    'domain:exoclick.com',
+    'domain:adsterra.com',
+    'domain:an.facebook.com',
+    'domain:ads.tiktok.com',
+    'domain:analytics.tiktok.com',
+    'domain:ads-twitter.com',
+    'domain:an.yandex.ru',
+    'domain:mc.yandex.ru',
+    'domain:yektanet.com',
+    'domain:tapsell.ir',
+    'domain:sabavision.com',
+    'domain:mediaad.org',
+    'domain:adivery.com',
+    'domain:clickyab.com',
+    'domain:kaprila.com',
+    'domain:adro.co',
+    'domain:adexo.ir',
+    'domain:adexofiles.ir',
+    'domain:yektanet.ir',
+    'domain:digiad.ir',
+    'domain:a1.parto.media',
   ];
 
   Map<String, dynamic> build(ServerConfig server) {
@@ -224,7 +271,7 @@ class XrayConfigBuilder {
     if (blockAds) {
       rules.add({
         'type': 'field',
-        'domain': _adKeywords,
+        'domain': _adDomains,
         'outboundTag': 'block',
       });
     }

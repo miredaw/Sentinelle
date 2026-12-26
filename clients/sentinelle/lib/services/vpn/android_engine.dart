@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_v2ray/flutter_v2ray.dart';
 
 import '../../models/models.dart';
@@ -205,13 +206,19 @@ class AndroidVpnEngine implements VpnEngine {
         quicGuard: o.quicGuard,
       ).buildJson(server);
 
-  /// Android's VpnService can only *exclude* packages, so "only these apps"
-  /// is expressed as "exclude everything the user did not pick" — which we
-  /// cannot enumerate — and is therefore surfaced as exclusion only.
-  List<String>? _blockedApps(VpnEngineOptions o) {
-    final apps = o.splitApps.where((a) => a.trim().isNotEmpty).toList();
-    if (apps.isEmpty || o.splitMode == SplitMode.all) return null;
-    return o.splitMode == SplitMode.exceptListed ? apps : null;
+  /// The two lists VpnService understands: packages kept out of the tunnel, or
+  /// the only packages let into it. At most one is ever set.
+  @visibleForTesting
+  static ({List<String>? blocked, List<String>? allowed}) splitLists(
+      SplitMode mode, List<String> splitApps) {
+    final apps =
+        splitApps.map((a) => a.trim()).where((a) => a.isNotEmpty).toList();
+    if (apps.isEmpty) return (blocked: null, allowed: null);
+    return switch (mode) {
+      SplitMode.all => (blocked: null, allowed: null),
+      SplitMode.exceptListed => (blocked: apps, allowed: null),
+      SplitMode.onlyListed => (blocked: null, allowed: apps),
+    };
   }
 
   /// The last verification failure, surfaced to the UI.
@@ -293,19 +300,23 @@ class AndroidVpnEngine implements VpnEngine {
 
     final configJson = _config(server, options);
     final remark = server.name.isEmpty ? server.tag : server.name;
+    final split = splitLists(options.splitMode, options.splitApps);
     // Mirrored where the tile and widget can read it: they may be tapped when
     // this process is long gone.
     unawaited(AndroidShortcuts.rememberConnection(
       configJson: configJson,
       remark: remark,
       proxyOnly: _proxyOnly,
+      blockedApps: split.blocked,
+      allowedApps: split.allowed,
     ));
 
     try {
       await _v2ray.startV2Ray(
         remark: remark,
         config: configJson,
-        blockedApps: _blockedApps(options),
+        blockedApps: split.blocked,
+        allowedApps: split.allowed,
         bypassSubnets: null,
         proxyOnly: _proxyOnly,
         notificationDisconnectButtonName: 'DISCONNECT',

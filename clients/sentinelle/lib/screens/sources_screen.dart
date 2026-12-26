@@ -8,6 +8,7 @@ import '../services/subscription_service.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import 'login_screen.dart' show loginAskingAboutPlaintext;
 import 'shell.dart' show mobileTabBarClearance;
 
 /// Manages every place locations come from: panel accounts, subscriptions from
@@ -484,7 +485,8 @@ Future<void> showAddAccountSheet(BuildContext context, AppState state) async {
       if (url.text.trim().isEmpty || user.text.trim().isEmpty) {
         return 'Panel address and username are required.';
       }
-      final ok = await state.login(url.text, user.text, pass.text,
+      final ok = await loginAskingAboutPlaintext(
+          context, state, url.text, user.text, pass.text,
           remember: true);
       return ok ? null : (state.authError ?? 'Could not sign in.');
     },

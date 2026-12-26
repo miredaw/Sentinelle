@@ -21,6 +21,9 @@ void main() {
         url: url,
         notes: '',
         mandatory: false,
+        // Windows installs only what the panel vouched for over https.
+        sha256: 'a' * 64,
+        trustedSource: true,
       );
 
   test('installable follows the build flavour', () {

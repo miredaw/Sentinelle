@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme.dart';
+import 'iran_flag.dart';
 
 /// The app's primary action — connect, disconnect — with the mockup's
 /// travelling sheen.
@@ -529,10 +530,7 @@ class CountryFlagBox extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: FittedBox(
           fit: BoxFit.cover,
-          child: CountryFlag.fromCountryCode(
-            country.trim().toUpperCase(),
-            theme: ImageTheme(width: width, height: height),
-          ),
+          child: _flagArt(country, width: width, height: height),
         ),
       );
     }
@@ -559,6 +557,15 @@ class CountryFlagBox extends StatelessWidget {
       ),
     );
   }
+}
+
+Widget _flagArt(String country,
+    {required double width, required double height}) {
+  final code = country.trim().toUpperCase();
+  return code == 'IR'
+      ? IranFlag(width: width, height: height)
+      : CountryFlag.fromCountryCode(code,
+          theme: ImageTheme(width: width, height: height));
 }
 
 /// Circular country badge — the flag when we know the country, otherwise a
@@ -590,10 +597,7 @@ class FlagChip extends StatelessWidget {
             ? SizedBox.expand(
                 child: FittedBox(
                   fit: BoxFit.cover,
-                  child: CountryFlag.fromCountryCode(
-                    country.trim().toUpperCase(),
-                    theme: ImageTheme(width: size * 1.5, height: size),
-                  ),
+                  child: _flagArt(country, width: size * 1.5, height: size),
                 ),
               )
             : Text(

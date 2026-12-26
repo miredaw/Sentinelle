@@ -438,13 +438,14 @@ class ClientSession {
       );
 }
 
-/// A location the user placed by hand.
+/// A location the user placed by hand, or one read from the server's exit.
 ///
 /// Configs pasted from a clipboard or pulled from someone else's subscription
 /// carry no geography at all, so they cannot be drawn on the map or grouped by
 /// continent until somebody says where they are.
 class GeoOverride {
-  const GeoOverride({required this.country, this.lat, this.lon});
+  const GeoOverride(
+      {required this.country, this.lat, this.lon, this.measured = false});
 
   /// ISO-3166 alpha-2. Enough on its own — the country centroid is used when
   /// no exact position is given.
@@ -456,10 +457,16 @@ class GeoOverride {
         country: ((j['country'] ?? '') as String).toUpperCase(),
         lat: (j['lat'] as num?)?.toDouble(),
         lon: (j['lon'] as num?)?.toDouble(),
+        measured: (j['measured'] ?? false) as bool,
       );
+
+  /// Read from the exit's real address after connecting. Kept up to date, and
+  /// gives way to a place the user picks.
+  final bool measured;
 
   Map<String, dynamic> toJson() => {
         'country': country,
+        if (measured) 'measured': true,
         if (lat != null) 'lat': lat,
         if (lon != null) 'lon': lon,
       };

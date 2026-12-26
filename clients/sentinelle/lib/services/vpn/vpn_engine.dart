@@ -47,6 +47,7 @@ class VpnEngineOptions {
     this.lanGuard = true,
     this.quicGuard = false,
     this.appRoutes = const [],
+    this.coresBeside = false,
   });
 
   /// Desktop only — Android is always a full TUN tunnel.
@@ -92,6 +93,10 @@ class VpnEngineOptions {
   /// Desktop only: Android's VpnService hands the core raw packets with no way
   /// to tell which app sent them, and Xray cannot route on process identity.
   final List<AppRoute> appRoutes;
+
+  /// Desktop only — SOCKS5 ports are set up, so other copies of the core may
+  /// run next to this tunnel. See [SingBoxConfigBuilder.corePath].
+  final bool coresBeside;
 }
 
 /// A platform-specific way of actually carrying traffic.

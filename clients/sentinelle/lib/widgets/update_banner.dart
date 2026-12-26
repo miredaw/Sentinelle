@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:io' show exit;
 
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -31,6 +31,7 @@ class UpdateBanner extends StatelessWidget {
     final update = state.update;
     final progress = state.updateProgress;
     final downloading = progress != null;
+    final ready = state.updateReady;
 
     return Container(
       padding: EdgeInsets.fromLTRB(compact ? 12 : 14, 11, compact ? 10 : 12, 11),
@@ -56,7 +57,9 @@ class UpdateBanner extends StatelessWidget {
                 Text(
                   downloading
                       ? 'Downloading version ${update.latest}…'
-                      : 'Version ${update.latest} is available',
+                      : ready
+                          ? 'Version ${update.latest} is ready to install'
+                          : 'Version ${update.latest} is available',
                   style: VeilText.ui(
                       size: 12.5, weight: 600, color: VeilColors.accent),
                 ),
@@ -64,7 +67,10 @@ class UpdateBanner extends StatelessWidget {
                 Text(
                   state.updateError ??
                       (update.notes.trim().isEmpty
-                          ? 'You are running ${update.current}.'
+                          ? ready
+                              ? 'Sentinelle closes, updates and opens again. '
+                                  'The VPN is off meanwhile.'
+                              : 'You are running ${update.current}.'
                           : update.notes.trim()),
                   maxLines: compact ? 2 : 3,
                   overflow: TextOverflow.ellipsis,
@@ -96,10 +102,10 @@ class UpdateBanner extends StatelessWidget {
                     children: [
                       if (update.installable)
                         _Action(
-                          label: Platform.isAndroid
-                              ? 'Download & install'
-                              : 'Download & run',
-                          icon: Icons.download_rounded,
+                          label: ready ? 'Install now' : 'Download & install',
+                          icon: ready
+                              ? Icons.system_update_alt_rounded
+                              : Icons.download_rounded,
                           onTap: () => _install(context),
                         )
                       else if (update.url.isNotEmpty)

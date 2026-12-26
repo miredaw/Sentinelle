@@ -116,14 +116,39 @@ class PanelApi {
         'their https:// address.';
   }
 
+  /// True when signing in at [url] would put the password on the network
+  /// unencrypted. This device talking to itself does not count.
+  static bool isPlaintext(String url) {
+    final u = Uri.tryParse(url.trim());
+    if (u == null || u.scheme.toLowerCase() != 'http') return false;
+    final host = u.host.toLowerCase();
+    return !(host == 'localhost' ||
+        (InternetAddress.tryParse(host)?.isLoopback ?? false));
+  }
+
   /// Probes both schemes and returns the one the panel actually answers on.
   /// Falls back to the best guess when neither responds.
+  ///
+  /// https is always asked first. An address that then turns out to answer on
+  /// http only is returned as such, and it is the caller's job to ask the user
+  /// before a password goes there — see [isPlaintext].
   static Future<String> resolveBaseUrl(String raw) async {
     final input = raw.trim();
     if (input.isEmpty) return input;
 
-    if (input.startsWith('http://') || input.startsWith('https://')) {
-      return normalizeBaseUrl(input);
+    if (input.startsWith('https://')) return normalizeBaseUrl(input);
+    if (input.startsWith('http://')) {
+      // Asked even though the scheme is given: a panel that redirects to https
+      // says so here, before the first request that carries a password.
+      final api = PanelApi(baseUrl: normalizeBaseUrl(input));
+      try {
+        await api.ping();
+        return api.baseUrl;
+      } catch (_) {
+        return normalizeBaseUrl(input);
+      } finally {
+        api.close();
+      }
     }
 
     var host = input;
@@ -136,14 +161,15 @@ class PanelApi {
         // No fallback to probe: reaching for http after https fails is exactly
         // the downgrade this build exists without.
         ? ['https://$host']
-        : preferred == 'https'
-            ? ['https://$host', 'http://$host']
-            : ['http://$host', 'https://$host'];
+        // https first, whatever the address looks like; the guess only decides
+        // how long to wait for it and what to settle on when nothing answers.
+        : ['https://$host', 'http://$host'];
 
     for (final c in candidates) {
       final api = PanelApi(baseUrl: c);
+      final quick = preferred == 'http' && c.startsWith('https://');
       try {
-        await api.ping();
+        await (quick ? api.ping().timeout(const Duration(seconds: 6)) : api.ping());
         return api.baseUrl; // ping already followed any redirect
       } catch (_) {
         // try the next scheme
@@ -151,7 +177,7 @@ class PanelApi {
         api.close();
       }
     }
-    return candidates.first;
+    return kRequireHttps ? candidates.first : '$preferred://$host';
   }
 
   Map<String, String> get _headers => {
@@ -189,6 +215,13 @@ class PanelApi {
       }
 
       final next = url.resolve(location);
+      // The password and the session token travel with this request. Nothing
+      // legitimate sends an encrypted panel back to an unencrypted address.
+      if (url.scheme == 'https' && next.scheme != 'https') {
+        throw const ApiException(
+            'The panel tried to redirect to an unencrypted address, so the '
+            'request was stopped.');
+      }
       // Remember an origin change (typically http → https) for later calls.
       if (next.origin != originalOrigin && next.path == url.path) {
         _baseUrl = next.origin;

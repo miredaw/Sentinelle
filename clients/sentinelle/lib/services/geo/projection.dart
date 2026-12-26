@@ -219,7 +219,8 @@ class NaturalEarth {
     var maxX = double.negativeInfinity, maxY = double.negativeInfinity;
     for (final ring in worldRings()) {
       for (final p in ring) {
-        final r = raw(p.dx, p.dy);
+        // A ring over the date line runs past it on purpose.
+        final r = raw(p.dx.clamp(-180.0, 180.0), p.dy);
         if (r.dx < minX) minX = r.dx;
         if (r.dx > maxX) maxX = r.dx;
         if (r.dy < minY) minY = r.dy;

@@ -2,12 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import '../../models/models.dart';
 import '../singbox_config.dart';
+import 'ad_list.dart';
 import 'core_manager.dart';
+import 'core_traffic.dart';
 import 'elevation.dart';
 import 'process_guard.dart';
 import 'reachability.dart';
@@ -37,7 +38,12 @@ class DesktopVpnEngine implements VpnEngine {
   String? _corePath;
   Timer? _statsTimer;
   DateTime? _connectedAt;
-  int _clashPort = 19090;
+  CoreApi _api = CoreApi(19090);
+  int? _checkPort;
+
+  /// A local proxy that comes out of the running tunnel for certain, even when
+  /// the split leaves this app outside it.
+  String? get exitProbe => _checkPort == null ? null : '127.0.0.1:$_checkPort';
   int _lastUp = 0;
   int _lastDown = 0;
   final List<String> _log = [];
@@ -45,18 +51,119 @@ class DesktopVpnEngine implements VpnEngine {
 
   static const _maxLogLines = 500;
 
-  /// When set, an unexpected core exit leaves the system proxy pointing at the
-  /// now-dead local port instead of restoring the direct settings.
+  /// When set, an unexpected core exit does not open the machine back up.
   ///
-  /// That is the desktop kill switch in proxy mode: applications keep sending
-  /// their traffic to a listener that is gone and fail, rather than silently
-  /// falling back to the open connection the moment the tunnel dies. A
-  /// deliberate [disconnect] always restores the proxy.
+  /// In proxy mode the system proxy is left pointing at the now-dead local
+  /// port: applications keep sending their traffic to a listener that is gone
+  /// and fail, rather than silently falling back to the open connection.
+  ///
+  /// In VPN mode there is nothing to leave behind — the TUN device and its
+  /// routes go away with the core — so a second core is started straight away
+  /// with the same device and no exit ([SingBoxConfigBuilder.buildBlock]). The
+  /// second or so that takes is not covered, and neither is the moment the real
+  /// tunnel takes its place back.
+  ///
+  /// A deliberate [disconnect] always opens everything again.
   bool killSwitch = true;
 
-  /// True while the proxy is being held closed by [killSwitch].
+  /// True while traffic is being held closed by [killSwitch].
   bool get holdingClosed => _holdingClosed;
   bool _holdingClosed = false;
+
+  /// Called when [holdingClosed] changes without a state change to announce it.
+  void Function()? onHoldChanged;
+
+  /// True while the process in [_guard] is the blocking core, not a tunnel.
+  bool _blocking = false;
+
+  /// When the block went up. sing-box needs about a second after starting
+  /// before it can tell which program a connection belongs to, and until then
+  /// it refuses this app along with everybody else.
+  DateTime _blockSince = DateTime.fromMillisecondsSinceEpoch(0);
+  static const _blockWarmUp = Duration(seconds: 2);
+
+  /// The server the blocking core lets the app look up.
+  String? _blockServer;
+
+  /// Closes the machine off after a tunnel in VPN mode died. Leaves
+  /// [holdingClosed] saying whether it worked.
+  Future<void> _startBlock(ServerConfig server, VpnEngineOptions o) async {
+    var ok = false;
+    try {
+      final core = _corePath ?? await ensureCore(o.corePath);
+      final dir = await getApplicationSupportDirectory();
+      final file = File('${dir.path}${Platform.pathSeparator}singbox-block.json');
+      final port = _pickFreePort(o, 19090);
+      final api = CoreApi(port);
+      final config = SingBoxConfigBuilder(
+        mode: TunnelMode.vpn,
+        socksPort: o.socksPort,
+        httpPort: o.httpPort,
+        dnsServers: o.dnsServers,
+        bypassLan: o.bypassLan,
+        blockAds: false,
+        clashApiPort: port,
+        clashSecret: api.secret,
+      ).buildBlock(
+        appProcess: File(Platform.resolvedExecutable).uri.pathSegments.last,
+        resolvable: [
+          ...Reachability.probeHosts,
+          if (InternetAddress.tryParse(server.address) == null) server.address,
+        ],
+      );
+      await file.writeAsString(jsonEncode(config), flush: true);
+
+      final workDir = File(core).parent.path;
+      await _guard.run(
+        core,
+        ['run', '-c', file.path, '-D', workDir],
+        workingDirectory: workDir,
+        onOutput: _addLog,
+        onExit: (code) {
+          _blocking = false;
+          if (_shuttingDown || !_holdingClosed) return;
+          _holdingClosed = false;
+          _addLog('[app] kill switch: the block stopped (code $code)');
+          onHoldChanged?.call();
+        },
+      );
+      _blocking = true;
+      ok = await _waitForPort('127.0.0.1', port,
+          timeout: const Duration(seconds: 8));
+      // The API can be up a moment before a failing TUN device takes the core
+      // down with it.
+      if (ok) {
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        ok = _guard.isRunning;
+      }
+    } catch (e) {
+      _addLog('[app] kill switch: $e');
+    }
+    if (ok) {
+      _blockServer = server.address;
+      _blockSince = DateTime.now();
+      _addLog('[app] kill switch: all traffic is blocked');
+    } else {
+      _blocking = false;
+      await _guard.stop();
+      _addLog('[app] kill switch: could not block traffic');
+    }
+    if (_holdingClosed != ok) {
+      _holdingClosed = ok;
+      onHoldChanged?.call();
+    }
+  }
+
+  /// Takes a failed attempt down without undoing a hold that was in place
+  /// before it: a reconnect that does not work out is no reason to let traffic
+  /// go.
+  Future<void> _stopFailed(ServerConfig server, VpnEngineOptions o) async {
+    final hold = _holdingClosed;
+    await _stopCore(restoreProxy: !hold);
+    if (hold && o.mode == TunnelMode.vpn && killSwitch) {
+      await _startBlock(server, o);
+    }
+  }
 
   /// Why the last attempt failed, in words, with the core's own output behind
   /// it.
@@ -212,10 +319,23 @@ class DesktopVpnEngine implements VpnEngine {
     return path;
   }
 
-  Future<File> _writeConfig(ServerConfig server, VpnEngineOptions o) async {
+  /// Null when the list cannot be read. A missing list is no reason to leave
+  /// someone without a tunnel.
+  Future<String?> _adList() async {
+    try {
+      return await AdList.path();
+    } catch (e) {
+      _addLog('[app] ads are not being blocked: $e');
+      return null;
+    }
+  }
+
+  Future<File> _writeConfig(
+      String core, ServerConfig server, VpnEngineOptions o) async {
     final dir = await getApplicationSupportDirectory();
     final file = File('${dir.path}${Platform.pathSeparator}singbox-config.json');
-    _clashPort = _pickFreePort(o, 19090);
+    final api = _api = CoreApi(_pickFreePort(o, 19090));
+    final check = _checkPort = await CoreApi.freePort();
     final json = SingBoxConfigBuilder(
       mode: o.mode,
       socksPort: o.socksPort,
@@ -223,17 +343,26 @@ class DesktopVpnEngine implements VpnEngine {
       dnsServers: o.dnsServers,
       bypassLan: o.bypassLan,
       blockAds: o.blockAds,
+      adList: o.blockAds ? await _adList() : null,
       splitMode: o.splitMode,
       splitApps: o.splitApps,
       forceTunnel: o.forceTunnel,
       forceDirect: o.forceDirect,
-      clashApiPort: _clashPort,
+      clashApiPort: api.port,
+      clashSecret: api.secret,
+      checkPort: check,
       dnsGuard: o.dnsGuard,
       ipv6Guard: o.ipv6Guard,
       webRtcGuard: o.webRtcGuard,
       lanGuard: o.lanGuard,
       quicGuard: o.quicGuard,
       appRoutes: o.appRoutes,
+      // Always, so a SOCKS5 port added later needs no reconnect to run beside
+      // the tunnel. Resolved, because the rule compares it letter for letter
+      // with the path the system reports.
+      corePath: await File(core)
+          .resolveSymbolicLinks()
+          .then<String?>((p) => p, onError: (Object _) => null),
     ).buildJson(server);
     await file.writeAsString(json, flush: true);
     return file;
@@ -263,7 +392,8 @@ class DesktopVpnEngine implements VpnEngine {
   /// every wait in [_connect] gives up the moment the guard stops running.
   Future<void> _abortInFlight() async {
     _generation++;
-    if (_guard.isRunning) await _guard.stop();
+    // The blocking core is not an attempt, and stopping it opens the machine.
+    if (_guard.isRunning && !_blocking) await _guard.stop();
   }
 
   @override
@@ -284,23 +414,46 @@ class DesktopVpnEngine implements VpnEngine {
     /// Not an error: the user asked for this, and painting a red failure panel
     /// at someone who pressed cancel is telling them off for it.
     Future<void> abandon() async {
-      await _stopCore(restoreProxy: true);
+      await _stopCore(restoreProxy: !_holdingClosed);
       lastFailure = null;
       lastFailureLog = '';
       _emitState(VpnState.disconnected);
+    }
+
+    // While everything is blocked, make sure there is a server to come back to
+    // before opening the way for it. Only possible for an address the block
+    // lets us reach — a different server has to be tried the ordinary way.
+    if (_blocking &&
+        (server.address == _blockServer ||
+            InternetAddress.tryParse(server.address) != null)) {
+      final warm = _blockWarmUp - DateTime.now().difference(_blockSince);
+      if (!warm.isNegative) await Future<void>.delayed(warm);
+      if (cancelled()) return;
+      final alive = await Reachability.staysOpen(server.address, server.port);
+      if (cancelled()) return;
+      if (!alive) {
+        _fail('The server is not answering yet. Traffic is still blocked.');
+        _emitState(VpnState.error);
+        throw Exception(lastFailure);
+      }
     }
 
     // Whatever was running before goes down first — this is what stopped the
     // app from piling up cores when switching servers. While the kill switch
     // holds the proxy closed, restoring it here would open a leak for exactly
     // as long as the reconnect takes.
+    final wasBlocking = _blocking;
     await _stopCore(restoreProxy: !_holdingClosed);
+    // The block was a TUN device. Proxy mode has nothing to put in its place,
+    // so from here on nothing is being held and saying so would be a lie.
+    if (wasBlocking && options.mode != TunnelMode.vpn) _holdingClosed = false;
     if (cancelled()) return abandon();
 
     if (!SingBoxConfigBuilder.supports(server)) {
       _fail('${server.protocol.toUpperCase()} over '
           '${server.network.toUpperCase()} is not supported by the desktop '
           'core. Pick another location.');
+      await _stopFailed(server, options);
       _emitState(VpnState.error);
       throw Exception(
           '${server.protocol.toUpperCase()} over ${server.network.toUpperCase()} '
@@ -314,7 +467,7 @@ class DesktopVpnEngine implements VpnEngine {
 
     try {
       final core = await ensureCore(options.corePath);
-      final cfg = await _writeConfig(server, options);
+      final cfg = await _writeConfig(core, server, options);
       final workDir = File(core).parent.path;
 
       _addLog('[app] ${options.mode == TunnelMode.vpn ? 'VPN (TUN)' : 'Proxy'} '
@@ -333,17 +486,25 @@ class DesktopVpnEngine implements VpnEngine {
               final tail = _logTail();
               _fail(diagnose(code, tail, options.mode), log: tail);
             }
+            // Still starting: the attempt below notices that its core is gone
+            // and cleans up itself, holding what was being held.
+            if (_state == VpnState.connecting) return;
             // The one path where traffic would otherwise leak: a tunnel that
             // was actually carrying traffic died without anyone asking it to.
             // A core that exited during startup never carried anything, and
             // holding the proxy shut for it just takes the machine offline.
-            final hold = killSwitch &&
-                _state == VpnState.connected &&
-                options.mode == TunnelMode.proxy &&
-                options.systemProxy;
+            final vpn = options.mode == TunnelMode.vpn;
+            final hold = killSwitch && (vpn || options.systemProxy);
             _holdingClosed = hold;
-            if (hold) _addLog('[app] kill switch: holding the system proxy');
-            unawaited(_stopCore(restoreProxy: !hold).then((_) {
+            if (hold && !vpn) {
+              _addLog('[app] kill switch: holding the system proxy');
+            }
+            unawaited(_mutex.run(() async {
+              // The user got here first with a stop or another server.
+              if (cancelled()) return;
+              await _stopCore(restoreProxy: !hold);
+              if (hold && vpn) await _startBlock(server, options);
+              if (cancelled()) return;
               _emitState(code == 0 ? VpnState.disconnected : VpnState.error);
             }));
           }
@@ -360,7 +521,7 @@ class DesktopVpnEngine implements VpnEngine {
       if (cancelled()) return abandon();
       if (!up) {
         final tail = _log.reversed.take(8).toList().reversed.join('\n');
-        await _stopCore(restoreProxy: true);
+        await _stopFailed(server, options);
         _emitState(VpnState.error);
         throw Exception(_startupFailureMessage(options, tail));
       }
@@ -375,7 +536,7 @@ class DesktopVpnEngine implements VpnEngine {
         if (cancelled()) return abandon();
         if (!httpUp) {
           final tail = _logTail(8);
-          await _stopCore(restoreProxy: true);
+          await _stopFailed(server, options);
           _emitState(VpnState.error);
           throw Exception(
               'The core is listening on ${options.socksPort} but not on '
@@ -389,7 +550,7 @@ class DesktopVpnEngine implements VpnEngine {
         final ok = await SystemProxy.enable('127.0.0.1', options.httpPort);
         if (cancelled()) return abandon();
         if (!ok) {
-          await _stopCore(restoreProxy: true);
+          await _stopFailed(server, options);
           _emitState(VpnState.error);
           throw Exception(
               'The tunnel is up, but the system proxy could not be set — so '
@@ -417,13 +578,17 @@ class DesktopVpnEngine implements VpnEngine {
             '(www.cloudflare.com:443 works, www.microsoft.com does not).',
             log: tail,
           );
-          await _stopCore(restoreProxy: true);
+          await _stopFailed(server, options);
           _emitState(VpnState.error);
           throw Exception(lastFailure);
         }
       }
 
       if (cancelled()) return abandon();
+      // Exits during startup are left for this sequence to find.
+      if (!_guard.isRunning) {
+        throw Exception(lastFailure ?? 'The core stopped while starting.');
+      }
 
       // From here a crash would leave a core running, so say so on disk.
       unawaited(ProcessGuard.markSessionOpen());
@@ -433,6 +598,13 @@ class DesktopVpnEngine implements VpnEngine {
       _lastDown = 0;
       _startStatsPolling();
       _emitState(VpnState.connected);
+      if (options.mode == TunnelMode.vpn &&
+          (options.appRoutes.isNotEmpty ||
+              options.coresBeside ||
+              (options.splitApps.isNotEmpty &&
+                  options.splitMode != SplitMode.all))) {
+        unawaited(_reopenUnidentified(cancelled));
+      }
     } catch (e) {
       // A cancel tears the core down underneath the sequence, so whatever it
       // was waiting on throws. That is the abort working, not a failure.
@@ -445,7 +617,7 @@ class DesktopVpnEngine implements VpnEngine {
       if (lastFailureLog.isEmpty) {
         lastFailureLog = _logTail();
       }
-      await _stopCore(restoreProxy: true);
+      if (!_blocking) await _stopFailed(server, options);
       _emitState(VpnState.error);
       rethrow;
     }
@@ -507,6 +679,31 @@ class DesktopVpnEngine implements VpnEngine {
     return false;
   }
 
+  /// Closes connections the core let through before it could tell whose they
+  /// were, so that their programs open them again under the right rule.
+  ///
+  /// For a second or two after a TUN device comes up, sing-box on Linux routes
+  /// without knowing the program: split tunnelling and per-app tunnels do not
+  /// apply yet, and a connection keeps the exit it started with for as long as
+  /// it lives. Connections it did identify are left alone.
+  Future<void> _reopenUnidentified(bool Function() cancelled) async {
+    final api = _api;
+    for (var i = 0; i < 2; i++) {
+      await Future<void>.delayed(const Duration(seconds: 2));
+      if (cancelled() || !_guard.isRunning) return;
+      try {
+        final list = (await api.connections())?['connections'] as List? ?? [];
+        for (final c in list.cast<Map<String, dynamic>>()) {
+          final path = (c['metadata'] as Map?)?['processPath'] as String?;
+          if (path != null && path.isNotEmpty) continue;
+          await api.close('${c['id']}');
+        }
+      } catch (_) {
+        // Best effort: the tunnel itself is fine either way.
+      }
+    }
+  }
+
   // ── Stats via the Clash API sing-box exposes ───────────────────────────────
 
   void _startStatsPolling() {
@@ -516,20 +713,10 @@ class DesktopVpnEngine implements VpnEngine {
 
   Future<void> _pollStats() async {
     if (!_guard.isRunning) return;
-    var up = _lastUp;
-    var down = _lastDown;
-    try {
-      final r = await http
-          .get(Uri.parse('http://127.0.0.1:$_clashPort/connections'))
-          .timeout(const Duration(milliseconds: 900));
-      if (r.statusCode == 200) {
-        final j = jsonDecode(r.body) as Map<String, dynamic>;
-        up = (j['uploadTotal'] as num?)?.toInt() ?? up;
-        down = (j['downloadTotal'] as num?)?.toInt() ?? down;
-      }
-    } catch (_) {
-      // Keep the previous totals; a single failed poll is not an outage.
-    }
+    // A single failed poll is not an outage; the previous totals stand.
+    final j = await _api.connections();
+    final up = (j?['uploadTotal'] as num?)?.toInt() ?? _lastUp;
+    final down = (j?['downloadTotal'] as num?)?.toInt() ?? _lastDown;
 
     final upSpeed = (up - _lastUp).clamp(0, 1 << 62);
     final downSpeed = (down - _lastDown).clamp(0, 1 << 62);
@@ -555,6 +742,7 @@ class DesktopVpnEngine implements VpnEngine {
     _statsTimer = null;
     _connectedAt = null;
     if (restoreProxy) await SystemProxy.disable();
+    _blocking = false;
     await _guard.stop();
     await ProcessGuard.markSessionClosed();
   }

@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:veil_client/models/models.dart';
 import 'package:veil_client/screens/home_screen.dart';
 import 'package:veil_client/services/storage.dart';
+import 'package:veil_client/services/vpn/exit_lookup.dart';
 import 'package:veil_client/services/vpn/leak_guard.dart';
 import 'package:veil_client/services/vpn/vpn_engine.dart';
 import 'package:veil_client/state/app_state.dart';
@@ -36,7 +37,12 @@ ServerConfig _server() => ServerConfig.fromJson({
     });
 
 AppState _state(FakeVpnEngine engine) {
-  final s = AppState(engine: engine)..authStage = AuthStage.loggedIn;
+  final s = AppState(
+    engine: engine,
+    findExit: ({via, previous}) async => ExitInfo(
+        ip: '198.51.100.7', country: 'NL', city: 'Amsterdam',
+        network: 'Example Hosting', checkedAt: DateTime(2026, 1, 1, 9, 5)),
+  )..authStage = AuthStage.loggedIn;
   final server = _server();
   s.seedSource(
     servers: [server],
@@ -127,8 +133,18 @@ void main() {
     expect(find.text('IPv6'), findsOneWidget);
     expect(find.text('WebRTC'), findsOneWidget);
     expect(find.text('Kill switch'), findsOneWidget);
-    // Public IP shows the exit, which is the server while the tunnel is up.
-    expect(find.text('de-02.veil.net'), findsWidgets);
+    // The exit as sites see it, not the address in the config.
+    expect(find.text('198.51.100.7'), findsOneWidget);
+    expect(find.text('de-02.veil.net'), findsNothing);
+    await tester.tap(find.textContaining('Netherlands, Amsterdam'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Example Hosting'), findsOneWidget);
+    expect(find.textContaining('at 09:05'), findsOneWidget);
+    // The config says Germany.
+    expect(find.textContaining('sites see Netherlands'), findsOneWidget);
+    await tester.tap(find.textContaining('Netherlands, Amsterdam').first);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.takeException(), isNull);
     expect(find.text('01:42:18'), findsOneWidget);
     expect(find.text('48.2'), findsOneWidget);
     expect(find.text('22.7'), findsOneWidget);
@@ -291,6 +307,47 @@ void main() {
     expect(state.isConnected, isFalse);
     expect(find.text('Connect'), findsOneWidget);
 
+    state.dispose();
+  });
+
+  testWidgets('phone: the security box comes with the tunnel and goes with it',
+      (tester) async {
+    tester.view.physicalSize = const Size(400, 880);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final engine = FakeVpnEngine();
+    final state = _state(engine);
+    await Storage.I.setLastServerId(1);
+    await tester.pumpWidget(_host(state, GlobalKey()));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    double button() =>
+        tester.getTopLeft(find.byType(PrimaryActionButton)).dy;
+    expect(find.text('SECURITY'), findsNothing);
+    final low = button();
+
+    engine.emitState(VpnState.connected);
+    await tester.pump();
+    await tester.pump();
+    var last = low;
+    for (var i = 0; i < 14; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(button(), lessThanOrEqualTo(last), reason: 'never jumps back');
+      expect(last - button(), lessThan(70), reason: 'glides');
+      last = button();
+      expect(tester.takeException(), isNull);
+    }
+    expect(find.text('SECURITY'), findsOneWidget);
+    expect(last, lessThan(low - 100));
+
+    engine.emitState(VpnState.disconnected);
+    await tester.pump();
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('SECURITY'), findsNothing);
+    expect(button(), closeTo(low, 0.5));
+    await tester.pumpWidget(const SizedBox());
     state.dispose();
   });
 }

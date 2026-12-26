@@ -10,10 +10,13 @@ import '../services/vpn/vpn_engine.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/earth/earth_pictures.dart';
 import '../widgets/window_chrome.dart';
+import 'home_detailed.dart' show HomeEarth;
 import 'home_screen.dart';
 import 'locations_screen.dart';
 import 'settings_screen.dart';
+import 'socks_screen.dart';
 import 'sources_screen.dart';
 import 'stats_screen.dart';
 
@@ -28,10 +31,14 @@ class VeilShell extends StatefulWidget {
 class _VeilShellState extends State<VeilShell> {
   int _tab = 0;
 
-  static const _tabs = <_TabDef>[
+  /// Android has one tunnel for the whole phone and no core to run beside it.
+  static final _hasSocks = !Platform.isAndroid;
+
+  static final _tabs = <_TabDef>[
     (icon: Icons.shield_rounded, label: 'Connect'),
     (icon: Icons.public_rounded, label: 'Locations'),
     (icon: Icons.account_circle_rounded, label: 'Accounts'),
+    if (_hasSocks) (icon: Icons.lan_rounded, label: 'SOCKS5'),
     (icon: Icons.insights_rounded, label: 'Stats'),
     (icon: Icons.tune_rounded, label: 'Settings'),
   ];
@@ -49,13 +56,25 @@ class _VeilShellState extends State<VeilShell> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+        // Says when the Earth turns out to be more than this machine can draw.
+        listenable: EarthPictures.I,
+        builder: (context, _) => _page(context),
+      );
+
+  Widget _page(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 900;
+    final earth = wide && _tab == 0 && HomeScreen.showsEarth;
 
     final pages = [
-      HomeScreen(state: widget.state, onPickServer: () => _go(1)),
+      HomeScreen(
+        state: widget.state,
+        onPickServer: () => _go(1),
+        overEarth: wide && HomeScreen.showsEarth,
+      ),
       LocationsScreen(state: widget.state, onSelected: () => _go(0)),
       SourcesScreen(state: widget.state),
+      if (_hasSocks) SocksScreen(state: widget.state),
       StatsScreen(state: widget.state),
       SettingsScreen(state: widget.state),
     ];
@@ -81,7 +100,23 @@ class _VeilShellState extends State<VeilShell> {
     // Desktop keeps its own title bar in every layout — it is the only way to
     // close the window once the OS chrome is off.
     final Widget inner = wide
-        ? Row(
+        ? Stack(
+            children: [
+              Positioned.fill(child: ColoredBox(color: VeilColors.bg)),
+              Positioned.fill(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 260),
+                  child: earth
+                      ? HomeEarth(
+                          state: widget.state,
+                          sidebar: _sidebarCollapsed
+                              ? _DesktopSidebar.collapsedWidth
+                              : _DesktopSidebar.expandedWidth,
+                        )
+                      : const SizedBox.expand(),
+                ),
+              ),
+              Row(
             children: [
               _DesktopSidebar(
                 state: widget.state,
@@ -90,9 +125,10 @@ class _VeilShellState extends State<VeilShell> {
                 onSelect: _go,
                 collapsed: _sidebarCollapsed,
                 onToggleCollapsed: _toggleSidebar,
+                glass: earth,
               ),
-              Expanded(
-                child: Container(color: VeilColors.bg, child: body(_tab)),
+              Expanded(child: body(_tab)),
+            ],
               ),
             ],
           )
@@ -247,7 +283,11 @@ class _DesktopSidebar extends StatelessWidget {
     required this.onSelect,
     required this.collapsed,
     required this.onToggleCollapsed,
+    this.glass = false,
   });
+
+  /// The Earth is behind it, and shows through.
+  final bool glass;
 
   static const expandedWidth = 210.0;
   static const collapsedWidth = 62.0;
@@ -262,12 +302,14 @@ class _DesktopSidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = state.profile;
-    return AnimatedContainer(
+    final bar = AnimatedContainer(
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
       width: collapsed ? collapsedWidth : expandedWidth,
       decoration: BoxDecoration(
-        color: VeilColors.surface,
+        color: glass
+            ? VeilColors.surface.withValues(alpha: VeilColors.glass)
+            : VeilColors.surface,
         border: Border(right: BorderSide(color: VeilColors.border)),
       ),
       padding: EdgeInsets.fromLTRB(collapsed ? 8 : 12, 14, collapsed ? 8 : 12, 14),
@@ -290,6 +332,8 @@ class _DesktopSidebar extends StatelessWidget {
                 1 when state.servers.isNotEmpty => '${state.servers.length}',
                 2 when state.sources.sources.isNotEmpty =>
                   '${state.sources.sources.length}',
+                3 when state.socksPool.activeIds.isNotEmpty =>
+                  '${state.socksPool.activeIds.length}',
                 _ => null,
               },
               onTap: () => onSelect(i),
@@ -307,6 +351,13 @@ class _DesktopSidebar extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+    if (!glass) return bar;
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+        child: bar,
       ),
     );
   }

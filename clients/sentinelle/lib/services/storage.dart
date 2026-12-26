@@ -7,9 +7,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../branding.dart';
 import '../models/app_binding.dart';
 import '../models/models.dart';
+import '../models/socks_proxy.dart';
 import '../models/sources.dart';
 import '../theme.dart' show AppThemeMode;
 import 'routing.dart';
+import 'secret_box.dart';
 
 /// Persisted app state: credentials, last session snapshot and user settings.
 class Storage {
@@ -25,8 +27,56 @@ class Storage {
   static Storage? get maybeI => _instance;
 
   static Future<Storage> init() async {
-    _instance ??= Storage._(await SharedPreferences.getInstance());
+    if (_instance == null) {
+      final s = Storage._(await SharedPreferences.getInstance());
+      await s._loadSecrets();
+      _instance = s;
+    }
     return _instance!;
+  }
+
+  // ── Sealed values ──────────────────────────────────────────────────────────
+  //
+  // Reads are synchronous all over the app and decrypting on Android is not,
+  // so everything sealed is opened once at startup and served from memory.
+
+  static const _sealedKeys = [
+    _kToken,
+    _kPassword,
+    _kProfile,
+    _kServers,
+    _kSources,
+    _kSourceServers,
+    _kSourceProfiles,
+  ];
+
+  final Map<String, String> _open = {};
+  Future<void> _sealing = Future<void>.value();
+
+  Future<void> _loadSecrets() async {
+    await SecretBox.lockDown();
+    for (final key in _sealedKeys) {
+      final stored = _p.getString(key);
+      if (stored == null) continue;
+      final plain = await SecretBox.open(stored);
+      if (plain == null) continue;
+      _open[key] = plain;
+      // Written by a version that kept these in the clear.
+      if (!SecretBox.isSealed(stored)) await _setSecret(key, plain);
+    }
+  }
+
+  /// Visible to readers at once, on disk in the order the calls were made:
+  /// sealing is asynchronous, and an older value must not land last.
+  Future<void> _setSecret(String key, String? value) {
+    value == null ? _open.remove(key) : _open[key] = value;
+    return _sealing = _sealing.then((_) async {
+      if (value == null) {
+        await _p.remove(key);
+      } else {
+        await _p.setString(key, await SecretBox.seal(value));
+      }
+    });
   }
 
   /// Drops the cached singleton so the next [init] picks up fresh preferences.
@@ -50,15 +100,14 @@ class Storage {
   String get baseUrl => _p.getString(_kBaseUrl) ?? '';
   Future<void> setBaseUrl(String v) => _p.setString(_kBaseUrl, v);
 
-  String? get token => _p.getString(_kToken);
-  Future<void> setToken(String? v) =>
-      v == null ? _p.remove(_kToken) : _p.setString(_kToken, v);
+  String? get token => _open[_kToken];
+  Future<void> setToken(String? v) => _setSecret(_kToken, v);
 
   String get savedUsername => _p.getString(_kUsername) ?? '';
   Future<void> setSavedUsername(String v) => _p.setString(_kUsername, v);
 
-  String get savedPassword => _p.getString(_kPassword) ?? '';
-  Future<void> setSavedPassword(String v) => _p.setString(_kPassword, v);
+  String get savedPassword => _open[_kPassword] ?? '';
+  Future<void> setSavedPassword(String v) => _setSecret(_kPassword, v);
 
   bool get rememberMe => _p.getBool(_kRemember) ?? true;
   Future<void> setRememberMe(bool v) => _p.setBool(_kRemember, v);
@@ -67,7 +116,7 @@ class Storage {
   Future<void> setBrand(String v) => _p.setString(_kBrand, v);
 
   Profile? get cachedProfile {
-    final s = _p.getString(_kProfile);
+    final s = _open[_kProfile];
     if (s == null) return null;
     try {
       return Profile.fromJson(jsonDecode(s) as Map<String, dynamic>);
@@ -76,12 +125,11 @@ class Storage {
     }
   }
 
-  Future<void> setCachedProfile(Profile? p) => p == null
-      ? _p.remove(_kProfile)
-      : _p.setString(_kProfile, jsonEncode(p.toJson()));
+  Future<void> setCachedProfile(Profile? p) =>
+      _setSecret(_kProfile, p == null ? null : jsonEncode(p.toJson()));
 
   List<ServerConfig> get cachedServers {
-    final s = _p.getString(_kServers);
+    final s = _open[_kServers];
     if (s == null) return const [];
     try {
       return (jsonDecode(s) as List)
@@ -93,15 +141,15 @@ class Storage {
   }
 
   Future<void> setCachedServers(List<ServerConfig> v) =>
-      _p.setString(_kServers, jsonEncode(v.map((e) => e.toJson()).toList()));
+      _setSecret(_kServers, jsonEncode(v.map((e) => e.toJson()).toList()));
 
   Future<void> clearAccount() async {
-    await _p.remove(_kToken);
-    await _p.remove(_kProfile);
-    await _p.remove(_kServers);
+    await _setSecret(_kToken, null);
+    await _setSecret(_kProfile, null);
+    await _setSecret(_kServers, null);
     if (!rememberMe) {
       await _p.remove(_kUsername);
-      await _p.remove(_kPassword);
+      await _setSecret(_kPassword, null);
     }
   }
 
@@ -125,6 +173,10 @@ class Storage {
   static const _kKillSwitch = 'kill_switch';
   static const _kFavourites = 'favourite_servers';
   static const _kDetailedHome = 'home_detailed';
+  static const _kRealEarth = 'home_earth';
+  static const _kHomeCountry = 'home_country';
+  static const _kAutoUpdate = 'update_auto_download';
+  static const _kEarthTries = 'home_earth_tries';
   static const _kSidebarCollapsed = 'sidebar_collapsed';
   static const _kDnsGuard = 'guard_dns';
   static const _kIpv6Guard = 'guard_ipv6';
@@ -133,6 +185,8 @@ class Storage {
   static const _kLanGuard = 'guard_lan';
   static const _kQuicGuard = 'guard_quic';
   static const _kBindings = 'app_bindings';
+  static const _kSocksProxies = 'socks_proxies';
+  static const _kTrafficUsed = 'traffic_used';
   static const _kDeviceId = 'device_id';
   static const _kDeviceName = 'device_name';
   static const _kThemeMode = 'theme_mode';
@@ -234,6 +288,28 @@ class Storage {
   bool get detailedHome => _p.getBool(_kDetailedHome) ?? true;
   Future<void> setDetailedHome(bool v) => _p.setBool(_kDetailedHome, v);
 
+  /// The Earth from space on the detailed page. Off brings the flat map back,
+  /// which asks far less of a weak graphics card or a tired battery.
+  bool get realEarth => _p.getBool(_kRealEarth) ?? true;
+  Future<void> setRealEarth(bool v) async {
+    await _p.setBool(_kRealEarth, v);
+    await setEarthTries(0);
+  }
+
+  /// Country the panel last saw the user in, for when it cannot be asked yet.
+  String get homeCountry => _p.getString(_kHomeCountry) ?? '';
+  Future<void> setHomeCountry(String v) => _p.setString(_kHomeCountry, v);
+
+  /// Fetch a new version by itself, so that only installing is left to ask.
+  bool get autoUpdate => _p.getBool(_kAutoUpdate) ?? true;
+  Future<void> setAutoUpdate(bool v) => _p.setBool(_kAutoUpdate, v);
+
+  /// Times in a row the app went away while the Earth was first being drawn.
+  /// A graphics driver that cannot take it brings the whole app down, and this
+  /// is the only trace that leaves.
+  int get earthTries => _p.getInt(_kEarthTries) ?? 0;
+  Future<void> setEarthTries(int v) => _p.setInt(_kEarthTries, v);
+
   /// Desktop only — the left menu shrinks to icons so it stops taking a fifth
   /// of the window.
   bool get sidebarCollapsed => _p.getBool(_kSidebarCollapsed) ?? false;
@@ -303,6 +379,39 @@ class Storage {
   Future<void> setAppBindings(List<AppBinding> v) =>
       _p.setString(_kBindings, jsonEncode(v.map((e) => e.toJson()).toList()));
 
+  /// Extra local SOCKS5 ports, each with a location of its own.
+  List<SocksProxy> get socksProxies {
+    final s = _p.getString(_kSocksProxies);
+    if (s == null) return const [];
+    try {
+      return (jsonDecode(s) as List)
+          .map((e) => SocksProxy.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> setSocksProxies(List<SocksProxy> v) => _p.setString(
+      _kSocksProxies, jsonEncode(v.map((e) => e.toJson()).toList()));
+
+  /// Bytes carried on this device so far, as `[up, down]`: `main` for the
+  /// connection itself, otherwise the id of a SOCKS5 port.
+  Map<String, List<int>> get trafficUsed {
+    try {
+      return {
+        for (final MapEntry(:key, :value)
+            in (jsonDecode(_p.getString(_kTrafficUsed) ?? '{}') as Map).entries)
+          '$key': (value as List).cast<int>().toList(),
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> setTrafficUsed(Map<String, List<int>> v) =>
+      _p.setString(_kTrafficUsed, jsonEncode(v));
+
   // ── Location sources ───────────────────────────────────────────────────────
   static const _kSources = 'location_sources';
   static const _kSourceServers = 'source_servers';
@@ -312,7 +421,7 @@ class Storage {
 
   /// Every account, subscription and manual import, in display order.
   List<LocationSource> get sources {
-    final s = _p.getString(_kSources);
+    final s = _open[_kSources];
     if (s == null) return const [];
     try {
       return (jsonDecode(s) as List)
@@ -325,12 +434,12 @@ class Storage {
   }
 
   Future<void> setSources(List<LocationSource> v) =>
-      _p.setString(_kSources, jsonEncode(v.map((e) => e.toJson()).toList()));
+      _setSecret(_kSources, jsonEncode(v.map((e) => e.toJson()).toList()));
 
   /// Last known servers per source, so the picker is populated on the frame
   /// after launch instead of after the network answers.
   Map<String, List<ServerConfig>> get cachedSourceServers {
-    final s = _p.getString(_kSourceServers);
+    final s = _open[_kSourceServers];
     if (s == null) return {};
     try {
       final raw = jsonDecode(s) as Map<String, dynamic>;
@@ -349,7 +458,7 @@ class Storage {
   }
 
   Future<void> setCachedSourceServers(Map<String, List<ServerConfig>> v) =>
-      _p.setString(
+      _setSecret(
         _kSourceServers,
         jsonEncode(v.map((k, list) =>
             MapEntry(k, list.map((e) => e.toJson()).toList()))),
@@ -357,7 +466,7 @@ class Storage {
 
   /// Cached profile per account source.
   Map<String, Profile> get cachedSourceProfiles {
-    final s = _p.getString(_kSourceProfiles);
+    final s = _open[_kSourceProfiles];
     if (s == null) return {};
     try {
       final raw = jsonDecode(s) as Map<String, dynamic>;
@@ -368,7 +477,7 @@ class Storage {
     }
   }
 
-  Future<void> setCachedSourceProfiles(Map<String, Profile> v) => _p.setString(
+  Future<void> setCachedSourceProfiles(Map<String, Profile> v) => _setSecret(
         _kSourceProfiles,
         jsonEncode(v.map((k, p) => MapEntry(k, p.toJson()))),
       );

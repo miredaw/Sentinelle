@@ -113,7 +113,7 @@ void main() {
     final state = populated();
     await pumpShell(tester, const Size(1100, 800), state);
 
-    for (final label in ['Locations', 'Stats', 'Settings', 'Connect']) {
+    for (final label in ['Locations', 'SOCKS5', 'Stats', 'Settings', 'Connect']) {
       await tester.tap(find.text(label).first);
       await tester.pump(const Duration(milliseconds: 400));
       expect(tester.takeException(), isNull, reason: 'tab "$label" threw');

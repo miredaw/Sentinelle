@@ -46,7 +46,30 @@ class SingBoxConfigBuilder {
     this.lanGuard = true,
     this.quicGuard = false,
     this.appRoutes = const [],
+    this.corePath,
+    this.adList,
+    this.clashSecret,
+    this.checkPort,
   });
+
+  /// Password for [clashApiPort].
+  final String? clashSecret;
+
+  /// A local port that always leads to the exit, whatever the split says: the
+  /// app asks through it where the tunnel comes out.
+  final int? checkPort;
+
+  /// The compiled list behind [blockAds]; see AdList. Without it nothing is
+  /// blocked.
+  final String? adList;
+
+  /// This core's own executable, given only when SOCKS5 ports are set up and
+  /// used only in VPN mode.
+  ///
+  /// The SOCKS5 ports run on further copies of it. They are tunnels already,
+  /// so without a rule of their own they would travel inside this one: slower,
+  /// counted twice, and only as reachable as this tunnel's exit allows.
+  final String? corePath;
 
   /// Applications pinned to a location of their own.
   ///
@@ -139,13 +162,32 @@ class SingBoxConfigBuilder {
       });
     }
 
+    if (checkPort != null) {
+      inbounds.add({
+        'type': 'mixed',
+        'tag': 'check-in',
+        'listen': '127.0.0.1',
+        'listen_port': checkPort,
+      });
+    }
+
     final rules = <Map<String, dynamic>>[
+      if (checkPort != null)
+        {
+          'inbound': ['check-in'],
+          'outbound': 'proxy',
+        },
       {'action': 'sniff'},
       // Every DNS query the machine makes is answered by the core, whichever
       // resolver the application was configured with. This is the DNS leak
       // guard: without it, an app that talks straight to 8.8.8.8 tells the
       // network exactly what it is resolving.
       {'protocol': 'dns', 'action': 'hijack-dns'},
+      if (mode == TunnelMode.vpn && corePath != null)
+        {
+          'process_path': [corePath],
+          'outbound': 'direct',
+        },
     ];
     if (webRtcGuard) {
       rules.add({'domain_suffix': _stunDomains, 'action': 'reject'});
@@ -176,18 +218,8 @@ class SingBoxConfigBuilder {
       // through the tunnel rather than out of the local interface.
       rules.add({'network': 'udp', 'port': 53, 'outbound': 'proxy'});
     }
-    if (blockAds) {
-      rules.add({
-        'domain_keyword': const [
-          'doubleclick',
-          'googlesyndication',
-          'googleadservices',
-          'adservice',
-          'adnxs',
-        ],
-        'action': 'reject',
-      });
-    }
+    final ads = blockAds && adList != null;
+    if (ads) rules.add({'rule_set': 'ads', 'action': 'reject'});
     if (bypassLan) {
       rules.add({'ip_is_private': true, 'outbound': 'direct'});
     }
@@ -246,6 +278,12 @@ class SingBoxConfigBuilder {
             // outbound", and direct is the default route anyway.
           },
         ],
+        // Refused here as well as in the routes: a program that hides the name
+        // it connects to still has to look it up.
+        if (ads)
+          'rules': [
+            {'rule_set': 'ads', 'action': 'predefined', 'rcode': 'NXDOMAIN'},
+          ],
         'final': 'remote',
         // ipv4_only is the load-bearing half of the IPv6 guard: with no AAAA
         // answers, almost nothing attempts a v6 route the tunnel cannot carry.
@@ -265,6 +303,10 @@ class SingBoxConfigBuilder {
             ? 'direct'
             : 'proxy',
         'default_domain_resolver': {'server': 'local'},
+        if (ads)
+          'rule_set': [
+            {'type': 'local', 'tag': 'ads', 'format': 'binary', 'path': adList},
+          ],
         'rules': rules,
       },
     };
@@ -273,11 +315,82 @@ class SingBoxConfigBuilder {
       config['experimental'] = {
         'clash_api': {
           'external_controller': '127.0.0.1:$clashApiPort',
+          if (clashSecret != null) 'secret': clashSecret,
         },
       };
     }
 
     return config;
+  }
+
+  /// The configuration that stands in for a tunnel that died in VPN mode.
+  ///
+  /// Same device, same routes, no exit: everything the machine sends arrives
+  /// here and is refused. Two exceptions, both needed to get the tunnel back —
+  /// [appProcess] may connect, and [resolvable] (the probe hosts and the
+  /// server) may be looked up. Any other name is refused before it is asked
+  /// for, because a lookup alone tells the network where the user was going.
+  Map<String, dynamic> buildBlock({
+    required String appProcess,
+    required List<String> resolvable,
+  }) {
+    final dns = dnsServers.isEmpty ? const ['1.1.1.1', '8.8.8.8'] : dnsServers;
+    return {
+      'log': {'level': 'warn', 'timestamp': true},
+      'dns': {
+        'servers': [
+          {
+            'tag': 'local',
+            'type': 'udp',
+            'server': dns.length > 1 ? dns[1] : '8.8.8.8',
+          },
+        ],
+        'rules': [
+          {'domain': resolvable, 'invert': true, 'action': 'reject'},
+        ],
+        'final': 'local',
+        'strategy': 'ipv4_only',
+      },
+      'inbounds': [
+        {
+          'type': 'tun',
+          'tag': 'tun-in',
+          'address': [_tunAddress],
+          'mtu': tunMtu,
+          'auto_route': true,
+          'strict_route': true,
+          'stack': 'mixed',
+        },
+      ],
+      'outbounds': [
+        {'type': 'direct', 'tag': 'direct'},
+      ],
+      'route': {
+        'auto_detect_interface': true,
+        'final': 'direct',
+        'default_domain_resolver': {'server': 'local'},
+        'rules': [
+          {'action': 'sniff'},
+          {'protocol': 'dns', 'action': 'hijack-dns'},
+          if (bypassLan) {'ip_is_private': true, 'outbound': 'direct'},
+          {
+            'process_name': [appProcess],
+            'outbound': 'direct',
+          },
+          {
+            'inbound': ['tun-in'],
+            'action': 'reject',
+          },
+        ],
+      },
+      if (clashApiPort != null)
+        'experimental': {
+          'clash_api': {
+            'external_controller': '127.0.0.1:$clashApiPort',
+            if (clashSecret != null) 'secret': clashSecret,
+          },
+        },
+    };
   }
 
   String buildJson(ServerConfig server) =>

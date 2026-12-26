@@ -38,6 +38,15 @@ void main() {
       expect(a.dy, closeTo(-b.dy, 1e-12));
     });
 
+    test('no outline crosses the whole map', () {
+      for (final ring in worldRings()) {
+        for (var i = 1; i < ring.length; i++) {
+          expect((ring[i].dx - ring[i - 1].dx).abs(), lessThan(180));
+        }
+        expect((ring.first.dx - ring.last.dx).abs(), lessThan(180));
+      }
+    });
+
     test('fits the world into the box and keeps geography ordered', () {
       const size = Size(1000, 560);
       final p = NaturalEarth.fit(size);
@@ -154,6 +163,8 @@ void main() {
       final p = NaturalEarth.fit(size);
       for (final ring in worldRings()) {
         for (final c in ring) {
+          // Past the date line is cut off by the globe's outline.
+          if (c.dx.abs() > 180) continue;
           final o = p.projectPoint(c);
           expect(o.dx, inInclusiveRange(-1, size.width + 1));
           expect(o.dy, inInclusiveRange(-1, size.height + 1));

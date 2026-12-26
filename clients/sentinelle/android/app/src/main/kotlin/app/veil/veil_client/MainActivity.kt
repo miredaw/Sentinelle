@@ -48,6 +48,20 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, secretsChannel)
+            .setMethodCallHandler { call, result ->
+                val value = call.arguments as? String
+                try {
+                    when (call.method) {
+                        "seal" -> result.success(SecretBox.seal(this, value!!))
+                        "open" -> result.success(SecretBox.open(this, value!!))
+                        else -> result.notImplemented()
+                    }
+                } catch (e: Exception) {
+                    result.error("SECRET_FAILED", e.javaClass.simpleName, null)
+                }
+            }
+
         // Self-update. These builds come from the provider's panel rather than
         // a store, so nothing else is going to install them.
         //
@@ -136,6 +150,7 @@ class MainActivity : FlutterActivity() {
 
     private val widgetChannel = "app.veil/widgets"
     private val updateChannel = "app.veil/updates"
+    private val secretsChannel = "app.veil/secrets"
 
     /**
      * Opens the system package installer on a downloaded APK.

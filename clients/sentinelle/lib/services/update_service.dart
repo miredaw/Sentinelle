@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
@@ -9,6 +11,8 @@ import 'package:path_provider/path_provider.dart';
 
 import '../branding.dart';
 import 'api.dart';
+import 'update_signature.dart';
+import 'vpn/elevation.dart';
 import 'vpn/local_proxy.dart';
 
 class UpdateInfo {
@@ -19,6 +23,10 @@ class UpdateInfo {
     required this.url,
     required this.notes,
     required this.mandatory,
+    this.sha256 = '',
+    this.trustedSource = false,
+    this.signature = '',
+    this.signed = false,
   });
 
   final bool available;
@@ -27,6 +35,21 @@ class UpdateInfo {
   final String url;
   final String notes;
   final bool mandatory;
+
+  /// What the panel says the file hashes to, lower-case hex, or '' when it did
+  /// not say.
+  final String sha256;
+
+  /// True when the panel itself was asked over https. A hash that arrived over
+  /// plain http proves nothing: whoever swapped the file swapped the hash too.
+  final bool trustedSource;
+
+  /// The publisher's signature that came with the link, or ''.
+  final String signature;
+
+  /// True when [signature] was made by the publisher for this very version and
+  /// hash. That holds however the answer travelled.
+  final bool signed;
 
   static const none = UpdateInfo(
     available: false,
@@ -45,8 +68,23 @@ class UpdateInfo {
       kSelfUpdate &&
       available &&
       url.isNotEmpty &&
-      (Platform.isAndroid || Platform.isWindows) &&
-      Uri.tryParse(url)?.hasScheme == true;
+      Uri.tryParse(url)?.hasScheme == true &&
+      safeToInstall(isAndroid: Platform.isAndroid, isWindows: Platform.isWindows);
+
+  /// Whether this build may be fetched *and started* by the app.
+  ///
+  /// Android refuses an APK that is not signed with the installed app's own
+  /// key, so there a missing hash costs nothing. Windows starts whatever it is
+  /// given, as administrator, so there the hash has to be beyond doubt: signed
+  /// by the publisher, or read from the panel over https. Failing that, the
+  /// user is shown the link instead.
+  @visibleForTesting
+  bool safeToInstall({required bool isAndroid, required bool isWindows}) {
+    if (isAndroid) return true;
+    if (!isWindows || sha256.isEmpty) return false;
+    // A signature that does not fit means somebody changed something.
+    return signature.isEmpty ? trustedSource : signed;
+  }
 }
 
 /// Asks the panel whether a newer client build exists for this platform, and
@@ -99,6 +137,37 @@ class UpdateService {
     return 0;
   }
 
+  /// Puts the panel's answer [j] together with what is running here.
+  static UpdateInfo read(
+    Map<String, dynamic> j, {
+    required String current,
+    required String platform,
+    required bool overHttps,
+    @visibleForTesting BigInt? key,
+  }) {
+    final latest = (j['latest'] ?? '') as String;
+    final link = (j['url'] ?? '') as String;
+    final hash = normaliseHash(j['sha256']);
+    final signature = UpdateSignature.of(Uri.tryParse(link));
+    // Decided here rather than taken from the panel's `update_available`.
+    // Older panels answer that flag by comparing against whatever version
+    // string they were sent, and they have no idea a build number exists —
+    // so an app that has already updated keeps being told to update.
+    return UpdateInfo(
+      available: compareVersions(latest, current) > 0,
+      latest: latest,
+      current: current,
+      url: signature.isEmpty ? link : link.split('#').first,
+      notes: (j['notes'] ?? '') as String,
+      mandatory: (j['mandatory'] ?? false) as bool,
+      sha256: hash,
+      trustedSource: overHttps,
+      signature: signature,
+      signed: UpdateSignature.valid(signature,
+          platform: platform, version: latest, sha256: hash, key: key),
+    );
+  }
+
   static Future<UpdateInfo> check(PanelApi api) async {
     // The store owns updates in the Play build, and it is better at it than we
     // are: telling someone a version exists that the app is forbidden to fetch
@@ -112,21 +181,31 @@ class UpdateService {
       final latest = (j['latest'] ?? '') as String;
       if (latest.isEmpty) return UpdateInfo.none;
 
-      // Decided here rather than taken from the panel's `update_available`.
-      // Older panels answer that flag by comparing against whatever version
-      // string they were sent, and they have no idea a build number exists —
-      // so an app that has already updated keeps being told to update.
-      return UpdateInfo(
-        available: compareVersions(latest, current) > 0,
-        latest: latest,
+      return read(
+        j,
         current: current,
-        url: (j['url'] ?? '') as String,
-        notes: (j['notes'] ?? '') as String,
-        mandatory: (j['mandatory'] ?? false) as bool,
+        platform: platformKey,
+        overHttps: api.baseUrl.toLowerCase().startsWith('https://'),
       );
     } catch (_) {
       // An unreachable or older panel simply means "no update information".
       return UpdateInfo.none;
+    }
+  }
+
+  /// A usable SHA-256 in lower-case hex, or '' for anything else.
+  static String normaliseHash(Object? raw) {
+    final s = (raw is String ? raw : '').trim().toLowerCase();
+    return RegExp(r'^[0-9a-f]{64}$').hasMatch(s) ? s : '';
+  }
+
+  /// Throws unless [file] hashes to [expected].
+  static Future<void> verifyFile(File file, String expected) async {
+    final actual = (await sha256.bind(file.openRead()).first).toString();
+    if (actual != expected) {
+      throw const UpdateDownloadException(
+          'The downloaded file is not the one your provider published, so it '
+          'was deleted and not installed. Try again, or ask your provider.');
     }
   }
 
@@ -143,13 +222,54 @@ class UpdateService {
     return dir;
   }
 
+  /// The build [info] describes, when an earlier run already fetched it whole.
+  static Future<File?> downloaded(UpdateInfo info) async {
+    if (info.sha256.isEmpty) return null;
+    try {
+      final dir = await _downloadDir();
+      final f = File('${dir.path}${Platform.pathSeparator}${_fileName(info)}');
+      if (!await f.exists()) return null;
+      await verifyFile(f, info.sha256);
+      return f;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Deletes installers other than [keep] from the updates folder. Each is
+  /// tens of megabytes and of no use once a newer one is there.
+  static Future<void> tidy({File? keep}) async {
+    if (!Platform.isWindows) return;
+    try {
+      final dir = await _downloadDir();
+      await for (final f in dir.list()) {
+        if (f is! File || f.path == keep?.path) continue;
+        final name = f.uri.pathSegments.last;
+        if (!RegExp(r'^sentinelle-[0-9._-]+\.exe$').hasMatch(name)) continue;
+        await f.delete();
+      }
+    } catch (_) {
+      // Still open, or already gone. The next update tries again.
+    }
+  }
+
   static String _fileName(UpdateInfo info) {
     final fromUrl = Uri.parse(info.url).pathSegments.isEmpty
         ? ''
         : Uri.parse(info.url).pathSegments.last;
-    if (fromUrl.contains('.')) return fromUrl;
+    // Taken from a server, and about to become a path: keep the plain
+    // characters only, so it cannot climb out of the updates folder.
+    final safe = fromUrl.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final wanted =
+        Platform.isAndroid ? '.apk' : (Platform.isWindows ? '.exe' : '');
+    if (safe.contains('.') &&
+        !safe.startsWith('.') &&
+        safe.toLowerCase().endsWith(wanted)) {
+      return safe;
+    }
     final ext = Platform.isAndroid ? 'apk' : (Platform.isWindows ? 'exe' : 'bin');
-    return 'sentinelle-${info.latest}.$ext';
+    final version = info.latest.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    return 'sentinelle-$version.$ext';
   }
 
   /// Fetches the published build, reporting progress 0…1.
@@ -194,6 +314,14 @@ class UpdateService {
         await sink.close();
       }
 
+      if (total > 0 && received != total) {
+        throw const UpdateDownloadException(
+            'The download was cut short. Try again.');
+      }
+      // Checked before the rename, so a file that fails never exists under a
+      // name the installer would be given.
+      if (info.sha256.isNotEmpty) await verifyFile(partial, info.sha256);
+
       // Only now is it a complete file. Renaming last means an interrupted
       // download can never be handed to the installer.
       if (await target.exists()) await target.delete();
@@ -218,7 +346,10 @@ class UpdateService {
   /// Returns true when the app should now quit: a Windows installer cannot
   /// replace files that are still open, and Android's package installer takes
   /// over the screen either way.
-  static Future<bool> install(File file) async {
+  static Future<bool> install(File file, UpdateInfo info) async {
+    // It may have been lying there since yesterday.
+    if (info.sha256.isNotEmpty) await verifyFile(file, info.sha256);
+
     if (Platform.isAndroid) {
       // The system installer shows its own confirmation, so this is a request
       // to open it rather than an install happening behind the user's back.
@@ -226,8 +357,15 @@ class UpdateService {
       return false;
     }
     if (Platform.isWindows) {
-      await Process.start(file.path, const [],
-          mode: ProcessStartMode.detached, runInShell: false);
+      // Through the shell: the installer needs administrator rights, and
+      // Windows refuses to start such a program directly from an app without
+      // them. /SILENT shows only a progress window, and /RELAUNCH is ours —
+      // see sentinelle.iss.
+      if (!Elevation.open(file.path, '/SILENT /RELAUNCH=1')) {
+        throw const UpdateDownloadException(
+            'Windows did not start the installer. Try again, and allow it when '
+            'Windows asks.');
+      }
       return true;
     }
     // Linux and macOS builds are archives and disk images — there is nothing

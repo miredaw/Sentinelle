@@ -93,6 +93,9 @@ class VeilColors {
   // Surfaces
   static Color get bg => _p(const Color(0xFF07090C), const Color(0xFFF3EEE4));
   static Color get surface => _p(const Color(0xFF11151C), const Color(0xFFFCF9F3));
+  /// How solid a panel lying over the Earth is. Light panels need more, or the
+  /// night behind them turns them grey.
+  static double get glass => VeilTheme.isDark ? 0.68 : 0.88;
   static Color get surface2 => _p(const Color(0xFF161B23), const Color(0xFFF0EBE0));
   static Color get elev => _p(const Color(0xFF1A212B), const Color(0xFFFFFCF6));
   static Color get border => _p(const Color(0xFF232A35), const Color(0xFFDCD4C6));

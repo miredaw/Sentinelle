@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -18,6 +19,8 @@ class AndroidShortcuts {
   static const _kConfig = 'last_vpn_config';
   static const _kRemark = 'last_vpn_remark';
   static const _kProxyOnly = 'last_vpn_proxy_only';
+  static const _kBlocked = 'last_vpn_blocked_apps';
+  static const _kAllowed = 'last_vpn_allowed_apps';
 
   static bool get supported => Platform.isAndroid;
 
@@ -26,6 +29,8 @@ class AndroidShortcuts {
     required String configJson,
     required String remark,
     required bool proxyOnly,
+    List<String>? blockedApps,
+    List<String>? allowedApps,
   }) async {
     if (!supported) return;
     try {
@@ -33,6 +38,10 @@ class AndroidShortcuts {
       await prefs.setString(_kConfig, configJson);
       await prefs.setString(_kRemark, remark);
       await prefs.setBool(_kProxyOnly, proxyOnly);
+      // JSON rather than setStringList: the plugin stores lists in an encoding
+      // of its own that the Kotlin side would have to know about.
+      await prefs.setString(_kBlocked, jsonEncode(blockedApps ?? const []));
+      await prefs.setString(_kAllowed, jsonEncode(allowedApps ?? const []));
     } catch (e) {
       debugPrint('could not remember connection for the tile: $e');
     }
@@ -46,6 +55,8 @@ class AndroidShortcuts {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_kConfig);
       await prefs.remove(_kRemark);
+      await prefs.remove(_kBlocked);
+      await prefs.remove(_kAllowed);
     } catch (_) {}
   }
 

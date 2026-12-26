@@ -79,8 +79,6 @@ class _SplitTunnelScreenState extends State<SplitTunnelScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final androidNote = Platform.isAndroid && _mode == SplitMode.onlyListed;
-
     return Scaffold(
       backgroundColor: VeilColors.bg,
       body: SafeArea(
@@ -137,17 +135,6 @@ class _SplitTunnelScreenState extends State<SplitTunnelScreen> {
                         ),
                     ],
                   ),
-
-                  if (androidNote)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: _Note(
-                        icon: Icons.info_outline_rounded,
-                        text: 'Android can only exclude apps from the tunnel, '
-                            'not restrict it to a list. This mode behaves like '
-                            '"All apps" here — use "All except selected" instead.',
-                      ),
-                    ),
 
                   if (_mode != SplitMode.all) ...[
                     if (_apps.isNotEmpty)

@@ -70,6 +70,10 @@ Name: "{userstartup}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: startu
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+; An update started from inside the app runs silently, and the user expects the
+; app back afterwards. Only with the app's own switch: somebody rolling this out
+; to many machines with /SILENT does not want a window on each.
+Filename: "{app}\{#AppExeName}"; Flags: nowait skipifnotsilent runasoriginaluser; Check: WantsRelaunch
 
 [UninstallRun]
 ; Stop a running core before removing files, so nothing is left holding the
@@ -110,6 +114,11 @@ begin
   KillProcess('Sentinelle.exe', '/F /T');
   KillProcess('sing-box.exe', '/F /T');
   Result := '';
+end;
+
+function WantsRelaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
 end;
 
 { Put the Windows proxy back if an uninstall happens while the app had it set.

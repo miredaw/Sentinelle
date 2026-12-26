@@ -9,6 +9,8 @@ import '../services/vpn/vpn_engine.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/connection_details.dart';
+import '../widgets/earth/earth_pictures.dart';
 import '../widgets/tunnel_orb.dart';
 import '../widgets/update_banner.dart';
 import 'home_detailed.dart';
@@ -25,10 +27,22 @@ class HomeScreen extends StatelessWidget {
     super.key,
     required this.state,
     required this.onPickServer,
+    this.overEarth = false,
   });
 
   final AppState state;
   final VoidCallback onPickServer;
+
+  /// The shell has drawn the Earth across the window already, so this page
+  /// leaves its background out.
+  final bool overEarth;
+
+  /// Whether the detailed page shows the Earth rather than the flat map.
+  static bool get showsEarth =>
+      EarthPictures.enabled &&
+      !EarthPictures.I.failed &&
+      Storage.I.detailedHome &&
+      Storage.I.realEarth;
 
   @override
   Widget build(BuildContext context) {
@@ -36,8 +50,14 @@ class HomeScreen extends StatelessWidget {
     final bottomClearance = wide ? 18.0 : mobileTabBarClearance(context);
     final detailed = Storage.I.detailedHome;
 
-    return Container(
-      decoration: veilPageGlow(),
+    // A phone has no shell to put the Earth behind the page for it.
+    final own = !overEarth &&
+        showsEarth &&
+        MediaQuery.sizeOf(context).width < 820;
+    final earth = overEarth || own;
+
+    final content = Container(
+      decoration: earth ? null : veilPageGlow(),
       child: SafeArea(
         bottom: false,
         child: LayoutBuilder(
@@ -55,6 +75,7 @@ class HomeScreen extends StatelessWidget {
                         ? DetailedHome(
                             state: state,
                             onPickServer: onPickServer,
+                            overEarth: earth,
                           )
                         : _Content(
                             state: state,
@@ -69,6 +90,14 @@ class HomeScreen extends StatelessWidget {
           },
         ),
       ),
+    );
+    if (!own) return content;
+    return Stack(
+      key: HomeEarth.page,
+      children: [
+        Positioned.fill(child: HomeEarth(state: state)),
+        content,
+      ],
     );
   }
 }
@@ -218,7 +247,9 @@ class _Content extends StatelessWidget {
             _Banner(
               icon: Icons.block_rounded,
               color: VeilColors.danger,
-              title: 'Kill switch active — traffic is blocked',
+              title: state.trafficHeld
+                  ? 'Kill switch active — traffic is blocked'
+                  : 'Not protected — traffic could not be blocked',
               message: state.waitingForNetwork
                   ? 'Waiting for the internet to come back, then reconnecting.'
                   : 'The tunnel dropped. Reconnecting…',
@@ -295,7 +326,9 @@ class _Content extends StatelessWidget {
         _ServerCard(server: server, state: state, onTap: onPickServer),
 
         if (showTiles) ...[
-          const SizedBox(height: 10),
+          const SizedBox(height: 4),
+          ConnectionDetails.main(state, asSheet: true),
+          const SizedBox(height: 4),
           // IntrinsicHeight keeps both tiles the same height without asking a
           // Row for `stretch`, which would demand an unbounded height here.
           IntrinsicHeight(
