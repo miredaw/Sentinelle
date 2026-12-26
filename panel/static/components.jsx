@@ -21,154 +21,100 @@ const Ticker = ({ value, decimals = 0, suffix = '', duration = 900 }) => {
   return <span>{display}{suffix}</span>;
 };
 
-// ------- Sparkline (animated draw-in) -------
-const Sparkline = ({ data, stroke = 'var(--accent)', fill = true, w = 220, h = 50 }) => {
-  const min = Math.min(...data);
-  const max = Math.max(...data);
-  const range = (max - min) || 1;
-  const stepX = w / (data.length - 1);
-  const pts = data.map((v, i) => [i * stepX, h - ((v - min) / range) * (h - 6) - 3]);
-  const d = pts.map((p, i) => (i === 0 ? `M${p[0]},${p[1]}` : `L${p[0]},${p[1]}`)).join(' ');
-  const area = `${d} L ${w},${h} L 0,${h} Z`;
-  const id = React.useMemo(() => `g${Math.random().toString(36).slice(2,8)}`, []);
-  return (
-    <svg viewBox={`0 0 ${w} ${h}`} width="100%" height={h} preserveAspectRatio="none">
-      <defs>
-        <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={stroke} stopOpacity="0.25"/>
-          <stop offset="100%" stopColor={stroke} stopOpacity="0"/>
-        </linearGradient>
-      </defs>
-      {fill && <path d={area} fill={`url(#${id})`} />}
-      <path className="spark-path" d={d} fill="none" stroke={stroke} strokeWidth="1.6" strokeLinecap="round"/>
-    </svg>
-  );
-};
+// ------- Data sizes: GB in, the most readable unit out -------
+const splitGB = (gb) => gb >= 1000 ? [+(gb / 1000).toFixed(gb >= 10000 ? 0 : 1), 'TB']
+  : gb >= 100 ? [Math.round(gb), 'GB'] : gb >= 1 ? [+gb.toFixed(1), 'GB']
+  : gb > 0 ? [Math.max(1, Math.round(gb * 1024)), 'MB'] : [0, 'GB'];
+const fmtGB = (gb) => splitGB(gb).join(' ');
 
-// ------- Area chart with grid + 2 series + hover crosshair -------
-const AreaChart = ({ down, up, h = 240 }) => {
-  const w = 720;
-  const padL = 40, padR = 12, padT = 16, padB = 22;
-  const W = w - padL - padR;
-  const H = h - padT - padB;
-  const max = Math.max(...down, ...up) * 1.15;
-  const min = 0;
-  const stepX = W / (down.length - 1);
-  const ptsFor = (arr) => arr.map((v, i) => [padL + i * stepX, padT + H - ((v - min) / (max - min)) * H]);
-  const lineD = (arr) => ptsFor(arr).map((p, i) => (i === 0 ? `M${p[0]},${p[1]}` : `L${p[0]},${p[1]}`)).join(' ');
-  const areaD = (arr) => `${lineD(arr)} L ${padL + W},${padT + H} L ${padL},${padT + H} Z`;
-  const gridY = 4;
-  const gridLines = Array.from({length: gridY + 1}, (_, i) => padT + (H * i) / gridY);
-  const days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
-  const [hover, setHover] = React.useState(null);
-
-  const onMove = (e) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / rect.width) * w;
-    const idx = Math.round((x - padL) / stepX);
-    if (idx >= 0 && idx < down.length) setHover(idx);
+// ------- Traffic over time: two series on one scale, with a readout -------
+const AreaChart = ({ ts, down, up, range = '24h', h = 230 }) => {
+  const [at, setAt] = React.useState(null);
+  const n = down.length, W = 640, H = 230;
+  // Leaves room under the lowest point, and a flat line sits on the floor.
+  const peak = Math.max(...down, ...up, 0);
+  // Round steps in the unit the labels use: MB below one GB
+  const per = peak < 1 ? 1024 : 1, quarter = peak * per / 4;
+  const mag = Math.pow(10, Math.floor(Math.log10(quarter || 1)));
+  const tick = peak > 0 ? [1, 2, 2.5, 5, 10].map(s => s * mag).find(s => s >= quarter * 0.999) / per : 0.25;
+  const max = tick * 4;
+  const X = (i) => i * W / (n - 1), Y = (v) => H - (v / max) * (H - 6) - 2;
+  const line = (arr) => arr.reduce((d, v, i) => {
+    if (!i) return `M0 ${Y(v).toFixed(1)}`;
+    const m = ((X(i - 1) + X(i)) / 2).toFixed(1);
+    return `${d}C${m} ${Y(arr[i - 1]).toFixed(1)} ${m} ${Y(v).toFixed(1)} ${X(i).toFixed(1)} ${Y(v).toFixed(1)}`;
+  }, '');
+  const area = (arr) => `${line(arr)}L${W} ${H}L0 ${H}Z`;
+  const when = (i, long) => new Date(ts[i] * 1000).toLocaleString('en-GB', range === '24h'
+    ? { hour:'2-digit', minute:'2-digit' }
+    : { day:'numeric', month:'short', ...(long ? { hour:'2-digit', minute:'2-digit' } : {}) });
+  const move = (e) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    setAt(Math.min(n - 1, Math.max(0, Math.round((e.clientX - box.left) / box.width * (n - 1)))));
   };
-
+  const key = (e) => {
+    const d = { ArrowLeft:-1, ArrowRight:1 }[e.key];
+    if (d) { e.preventDefault(); setAt(Math.min(n - 1, Math.max(0, (at ?? n - 1) + d))); }
+  };
+  const marks = [0, 1, 2, 3, 4].map(i => Math.round(i * (n - 1) / 4));
   return (
-    <div style={{position:'relative', overflow:'hidden'}}>
-      <svg viewBox={`0 0 ${w} ${h}`} width="100%" height={h} preserveAspectRatio="none" onMouseMove={onMove} onMouseLeave={() => setHover(null)} style={{display:'block'}}>
-        <defs>
-          <linearGradient id="g-down" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.32"/>
-            <stop offset="100%" stopColor="var(--accent)" stopOpacity="0"/>
-          </linearGradient>
-          <linearGradient id="g-up" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="oklch(72% 0.14 240)" stopOpacity="0.20"/>
-            <stop offset="100%" stopColor="oklch(72% 0.14 240)" stopOpacity="0"/>
-          </linearGradient>
-        </defs>
-        {gridLines.map((y, i) => (
-          <line key={i} x1={padL} y1={y} x2={padL+W} y2={y} stroke="var(--border-soft)" strokeDasharray="3 4"/>
-        ))}
-        {gridLines.map((y, i) => (
-          <text key={i} x={padL - 8} y={y + 3} fontFamily="JetBrains Mono" fontSize="9.5" fill="var(--muted)" textAnchor="end">
-            {Math.round((max - (max - min) * i / gridY))}<tspan dx="2" fill="var(--muted)">GB</tspan>
-          </text>
-        ))}
-        {days.map((d, i) => {
-          const x = padL + (W * (i / 6));
-          return <text key={d} x={x} y={h - 6} fontFamily="DM Sans" fontSize="10" fill="var(--muted)" textAnchor="middle">{d}</text>;
-        })}
-        <path d={areaD(down)} fill="url(#g-down)" />
-        <path d={areaD(up)}   fill="url(#g-up)"   />
-        <path className="spark-path" d={lineD(up)}   fill="none" stroke="oklch(72% 0.14 240)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/>
-        <path className="spark-path" d={lineD(down)} fill="none" stroke="var(--accent)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/>
-
-        {hover !== null && (() => {
-          const [hx, hy] = ptsFor(down)[hover];
-          const [, uy] = ptsFor(up)[hover];
-          return (
-            <g>
-              <line x1={hx} y1={padT} x2={hx} y2={padT+H} stroke="var(--muted)" strokeDasharray="3 3" strokeWidth="1"/>
-              <circle cx={hx} cy={hy} r="4.5" fill="var(--accent)" stroke="var(--surface)" strokeWidth="2"/>
-              <circle cx={hx} cy={uy} r="3.5" fill="oklch(72% 0.14 240)" stroke="var(--surface)" strokeWidth="2"/>
-            </g>
-          );
-        })()}
-      </svg>
-      {hover !== null && (
-        <div style={{
-          position:'absolute',
-          left:`calc(${((padL + hover * stepX) / w) * 100}% + 8px)`,
-          top: 12,
-          background:'var(--surface)', border:'1px solid var(--border)', borderRadius:8,
-          padding:'7px 10px', fontSize:11, boxShadow:'0 8px 24px rgba(0,0,0,0.2)',
-          fontFamily:'var(--font-mono)', pointerEvents:'none', minWidth: 120
-        }}>
-          <div style={{color:'var(--muted)', fontSize:10, marginBottom:4}}>Slot {hover+1}</div>
-          <div style={{display:'flex', alignItems:'center', gap:6}}>
-            <span style={{width:6, height:6, borderRadius:'50%', background:'var(--accent)'}} /> Down <b style={{marginLeft:'auto'}}>{down[hover].toFixed(1)} GB</b>
+    <div>
+      <div style={{position:'relative', touchAction:'pan-y'}} tabIndex={0} onKeyDown={key} onBlur={() => setAt(null)}
+        onPointerMove={move} onPointerLeave={() => setAt(null)}
+        role="img" aria-label={`Traffic: ${fmtGB(down.reduce((a, b) => a + b, 0))} down, ${fmtGB(up.reduce((a, b) => a + b, 0))} up`}>
+        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" style={{display:'block', width:'100%', height:h}} aria-hidden="true">
+          {[1, 2, 3, 4].map(i => <path key={i} d={`M0 ${Y(tick * i)}H${W}`} stroke="var(--border)" vectorEffect="non-scaling-stroke"/>)}
+          <path d={area(down)} fill="var(--fill)" fillOpacity=".34"/>
+          <path d={line(down)} fill="none" stroke="var(--fill)" strokeWidth="3.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke"/>
+          <path d={area(up)} fill="var(--btn)" fillOpacity=".26"/>
+          <path d={line(up)} fill="none" stroke="var(--btn)" strokeWidth="2.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke"/>
+          {at != null && <path d={`M${X(at)} 0V${H}`} stroke="var(--text)" strokeWidth="1.5" vectorEffect="non-scaling-stroke"/>}
+        </svg>
+        {[2, 4].map(i => <span key={i} aria-hidden="true" style={{position:'absolute', left:0, top:Y(tick * i) / H * h + 3, padding:'0 5px', marginLeft:-5, borderRadius:5, background:'var(--surface)', fontSize:12, color:'var(--muted)', pointerEvents:'none'}}>{fmtGB(tick * i)}</span>)}
+        {at != null && (
+          <div style={{position:'absolute', top:6, [at > n / 2 ? 'right' : 'left']:`calc(${(at > n / 2 ? n - 1 - at : at) / (n - 1) * 100}% + 12px)`,
+            padding:'10px 14px', borderRadius:14, background:'var(--elevated)', border:'1px solid var(--border)', whiteSpace:'nowrap', pointerEvents:'none'}}>
+            <div style={{color:'var(--muted)'}}>{when(at, true)}</div>
+            <div><b>{fmtGB(down[at])}</b> down</div>
+            <div><b>{fmtGB(up[at])}</b> up</div>
           </div>
-          <div style={{display:'flex', alignItems:'center', gap:6, marginTop:2}}>
-            <span style={{width:6, height:6, borderRadius:'50%', background:'oklch(72% 0.14 240)'}} /> Up <b style={{marginLeft:'auto'}}>{up[hover].toFixed(1)} GB</b>
-          </div>
-        </div>
-      )}
+        )}
+      </div>
+      <div aria-hidden="true" style={{display:'flex', justifyContent:'space-between', marginTop:10, fontSize:13, color:'var(--muted)'}}>
+        {marks.map((m, i) => <span key={i}>{i === 4 ? 'Now' : when(m)}</span>)}
+      </div>
     </div>
   );
 };
 
-// ------- Donut chart -------
-const Donut = ({ data, size = 180, thickness = 18 }) => {
-  const r = (size - thickness) / 2;
-  const c = 2 * Math.PI * r;
-  const total = data.reduce((s, d) => s + d.value, 0);
-  let offset = 0;
+// ------- Traffic card: range buttons that really load that range -------
+const TrafficCard = ({ h, style, onData }) => {
+  const [range, setRange] = React.useState('24h');
+  const [data, setData]   = React.useState(null);
+  const [failed, setFailed] = React.useState(false);
+  React.useEffect(() => {
+    let live = true;
+    const load = () => fetch(`/api/traffic?range=${range}`).then(r => { if (!r.ok) throw 0; return r.json(); })
+      .then(d => { if (live) { setData(d); setFailed(false); if (onData) onData(d); } })
+      .catch(() => { if (live) setFailed(true); });
+    load();
+    const t = setInterval(load, 60000);
+    return () => { live = false; clearInterval(t); };
+  }, [range]);
+  const dot = (c) => <span style={{width:12, height:12, borderRadius:6, background:c}}/>;
   return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-      <g transform={`translate(${size/2}, ${size/2}) rotate(-90)`}>
-        <circle r={r} fill="none" stroke="var(--border-soft)" strokeWidth={thickness}/>
-        {data.map((d, i) => {
-          const frac = d.value / total;
-          const dash = c * frac;
-          const gap = c - dash;
-          const seg = (
-            <circle
-              key={d.name}
-              r={r} fill="none"
-              stroke={d.color}
-              strokeWidth={thickness}
-              strokeDasharray={`${dash} ${gap}`}
-              strokeDashoffset={-offset}
-              strokeLinecap="butt"
-              className="donut-seg"
-              style={{animationDelay: `${i * 80}ms`}}
-            />
-          );
-          offset += dash;
-          return seg;
-        })}
-      </g>
-      <text x="50%" y="48%" textAnchor="middle" dominantBaseline="middle" fontFamily="Space Grotesk" fontWeight="600" fontSize="22" fill="var(--text)">
-        <Ticker value={total} />
-      </text>
-      <text x="50%" y="62%" textAnchor="middle" fontFamily="DM Sans" fontSize="10.5" fill="var(--muted)" letterSpacing="0.08em">TOTAL %</text>
-    </svg>
+    <section className="card pad" style={{display:'flex', flexDirection:'column', gap:16, minWidth:0, ...style}}>
+      <div style={{display:'flex', flexWrap:'wrap', alignItems:'center', gap:'8px 18px'}}>
+        <h2 className="section-title" style={{margin:0, flex:1}}>Traffic</h2>
+        <span style={{display:'flex', alignItems:'center', gap:7}}>{dot('var(--fill)')}Down</span>
+        <span style={{display:'flex', alignItems:'center', gap:7}}>{dot('var(--btn)')}Up</span>
+        <div className="tab-pill" role="group" aria-label="Range">
+          {['24h', '7d', '30d'].map(r => <button key={r} className={range === r ? 'active' : ''} aria-pressed={range === r} onClick={() => setRange(r)}>{r}</button>)}
+        </div>
+      </div>
+      {data ? <AreaChart ts={data.ts} down={data.down} up={data.up} range={data.range} h={h}/>
+        : <div className="empty" style={{height:(h || 230) + 28}}>{failed ? 'Traffic could not be loaded. Trying again in a minute.' : 'Loading…'}</div>}
+    </section>
   );
 };
 
@@ -179,14 +125,10 @@ const Badge = ({ kind = 'default', children }) => {
 };
 
 // ------- Avatar -------
-const Avatar = ({ name, i = 0, size = 30 }) => {
-  const initials = name.split(' ').slice(0,2).map(s => s[0]).join('').toUpperCase();
-  const [c1, c2] = gradFor(i);
-  return (
-    <div className="user-avatar" style={{ background: `linear-gradient(135deg, ${c1}, ${c2})`, width: size, height: size, fontSize: size * 0.4 }}>
-      {initials}
-    </div>
-  );
+const Avatar = ({ name = '', size = 38, style }) => {
+  const words = name.split(/[\s._-]+/).filter(Boolean), last = words[words.length - 1] || '';
+  const text = words.length < 2 ? name.slice(0, 2) : /^\d+$/.test(last) ? last.slice(-2) : words[0][0] + last[0];
+  return <span className="user-avatar" aria-hidden="true" style={{width:size, height:size, background:avatarColor(name), ...style}}>{text.toUpperCase() || '?'}</span>;
 };
 
 // ------- Real QR code (uses qrcode-generator loaded from /static/qrcode.js) -------
@@ -212,7 +154,7 @@ const FakeQR = ({ seed = '', size = 220 }) => {
     <div style={{
       width: size, height: size, background: '#fff', borderRadius: 4,
       display: 'flex', alignItems: 'center', justifyContent: 'center',
-      fontSize: 11, color: '#aaa',
+      fontSize:12, color: '#aaa',
     }}>…</div>
   );
 
@@ -224,26 +166,4 @@ const FakeQR = ({ seed = '', size = 220 }) => {
   );
 };
 
-// ------- Live ring (CPU-style ring around a number) -------
-const Ring = ({ value, max = 100, size = 56, label }) => {
-  const r = (size - 6) / 2;
-  const c = 2 * Math.PI * r;
-  const dash = c * (value / max);
-  return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-      <g transform={`translate(${size/2}, ${size/2}) rotate(-90)`}>
-        <circle r={r} fill="none" stroke="var(--border-soft)" strokeWidth="3"/>
-        <circle r={r} fill="none" stroke="var(--accent)" strokeWidth="3" strokeLinecap="round"
-                strokeDasharray={`${dash} ${c}`}
-                style={{transition: 'stroke-dasharray 800ms cubic-bezier(.16,.84,.4,1)'}}/>
-      </g>
-      <text x="50%" y={label ? '46%' : '54%'} textAnchor="middle" dominantBaseline="middle"
-            fontFamily="JetBrains Mono" fontSize={size*0.26} fontWeight="600" fill="var(--text)">
-        {value}<tspan fontSize={size*0.18} fill="var(--muted)">%</tspan>
-      </text>
-      {label && <text x="50%" y="66%" textAnchor="middle" fontSize={size*0.13} fill="var(--muted)" fontFamily="DM Sans" letterSpacing="0.08em">{label}</text>}
-    </svg>
-  );
-};
-
-Object.assign(window, { Ticker, Sparkline, AreaChart, Donut, Badge, Avatar, FakeQR, Ring });
+Object.assign(window, { Ticker, AreaChart, TrafficCard, Badge, Avatar, FakeQR, fmtGB, splitGB });

@@ -6,26 +6,40 @@ const App = () => {
   const [page, setPage] = React.useState('dashboard');
   const [addOpen, setAddOpen] = React.useState(false);
   const [toasts, setToasts] = React.useState([]);
-  const [counts, setCounts] = React.useState({ users:0, inbounds:0, servers:0, activeUsers:0, enabledInbounds:0, onlineServers:0, xrayRunning:false, resellerQuota:null });
+  const [counts, setCounts] = React.useState({ users:0, inbounds:0, servers:0, online:0, resellers:0, resellerQuota:null });
   const [inboundList, setInboundList] = React.useState([]);
   const [sidebarOpen, setSidebarOpen] = React.useState(false);
+  const [inbAddOpen, setInbAddOpen] = React.useState(false);
+  const [head, setHead] = React.useState(null);        // title a page sets for itself
+  const [userSearch, setUserSearch] = React.useState({ text:'', n:0 });
 
   const username     = window.__BRIDGE__?.username || 'admin';
   const role         = window.__BRIDGE__?.role || 'superadmin';
   const isReseller   = role === 'reseller';
   const isAdminRole  = role === 'admin';
   const isSuperAdmin = role === 'superadmin';
-  const [panelName, setPanelName] = React.useState(window.__BRIDGE__?.panel_name || 'Bridge');
+  const [panelName, setPanelName] = React.useState(window.__BRIDGE__?.panel_name || 'Sentinelle');
 
   const loadPanelName = () => {
     if (!isSuperAdmin) return;
     fetch('/api/settings').then(r => r.json()).then(d => {
       const name = (d.settings || {}).panel_name;
-      if (name) { setPanelName(name); document.title = `${name} — VPN Management`; }
+      if (name) { setPanelName(name); document.title = name; }
     }).catch(() => {});
   };
 
   React.useEffect(() => { loadPanelName(); }, []);
+
+  // Escape closes the form on top, the same as a click beside it
+  React.useEffect(() => {
+    const close = (e) => {
+      if (e.key !== 'Escape') return;
+      const open = document.querySelectorAll('.modal-backdrop');
+      if (open.length) open[open.length - 1].click();
+    };
+    document.addEventListener('keydown', close);
+    return () => document.removeEventListener('keydown', close);
+  }, []);
 
   // Resellers land on dashboard
   // (dashboard page shows their quota panel)
@@ -49,10 +63,8 @@ const App = () => {
           users:           d.total_users    || 0,
           inbounds:        d.inbounds       || 0,
           servers:         d.servers        || 0,
-          activeUsers:     d.active_users   || 0,
-          enabledInbounds: d.enabled_inbounds || 0,
-          onlineServers:   d.online_servers || 0,
-          xrayRunning:     d.xray_running   || false,
+          online:          d.online_users   || 0,
+          resellers:       d.resellers      || 0,
           resellerQuota:   d.reseller_quota || null,
         });
       })
@@ -80,18 +92,25 @@ const App = () => {
   // Refresh counts when navigating away from pages that mutate data
   const navigate = (p) => {
     if (page === 'settings' && isSuperAdmin) loadPanelName();
+    if (p !== page) setHead(null);
     setPage(p);
     setSidebarOpen(false);
     if (['users','inbounds','servers','resellers','admins'].includes(p)) loadCounts();
   };
 
+  const openUser = (name) => { setUserSearch(s => ({ text:name, n:s.n + 1 })); navigate('users'); };
+  const pickResult = (r) => r.kind === 'user' ? openUser(r.title) : navigate(r.page);
+  const action = page === 'users' || page === 'dashboard'
+    ? { label:'New user', run:() => { navigate('users'); setAddOpen(true); } }
+    : page === 'inbounds' ? { label:'New inbound', run:() => setInbAddOpen(true) } : null;
+
   let content;
   switch (page) {
     case 'users':
-      content = <UsersPage addOpen={addOpen} setAddOpen={setAddOpen} pushToast={pushToast} inboundList={inboundList} role={role}/>;
+      content = <UsersPage addOpen={addOpen} setAddOpen={setAddOpen} pushToast={pushToast} inboundList={inboundList} role={role} preset={userSearch} setHead={setHead}/>;
       break;
     case 'inbounds':
-      content = <InboundsPage pushToast={pushToast} onInboundsChange={list => setInboundList(list)}/>;
+      content = <InboundsPage pushToast={pushToast} addOpen={inbAddOpen} setAddOpen={setInbAddOpen} onInboundsChange={list => setInboundList(list)}/>;
       break;
     case 'servers':
       content = <ServersPage pushToast={pushToast}/>;
@@ -115,7 +134,7 @@ const App = () => {
       content = <OnlineUsersPage pushToast={pushToast} role={role}/>;
       break;
     default:
-      content = <Dashboard onAddUser={() => { navigate('users'); setAddOpen(true); }} pushToast={pushToast}/>;
+      content = <Dashboard pushToast={pushToast} setHead={setHead} openUser={openUser} navigate={navigate}/>;
   }
 
   const impersonating = window.__BRIDGE__?.impersonating || false;
@@ -127,43 +146,26 @@ const App = () => {
   return (
     <div className="app">
       <div className={`sidebar-backdrop${sidebarOpen ? ' open' : ''}`} onClick={() => setSidebarOpen(false)}/>
-      <Sidebar page={page} setPage={navigate} counts={counts} role={role} panelName={panelName} open={sidebarOpen} onClose={() => setSidebarOpen(false)}/>
+      <Sidebar page={page} setPage={navigate} counts={counts} role={role} username={username} panelName={panelName} open={sidebarOpen} onClose={() => setSidebarOpen(false)}/>
       <main>
         {impersonating && (
-          <div style={{
-            background: 'oklch(72% 0.16 55/0.15)',
-            borderBottom: '1px solid oklch(72% 0.16 55/0.4)',
-            padding: '8px 24px',
-            display: 'flex', alignItems: 'center', gap: 12,
-            fontSize: 13, color: 'var(--text)',
-          }}>
-            <span style={{
-              background: 'oklch(72% 0.16 55/0.25)', color: 'oklch(82% 0.16 55)',
-              padding: '2px 8px', borderRadius: 5, fontWeight: 700, fontSize: 11,
-              letterSpacing: '0.05em',
-            }}>VIEWING AS</span>
-            <span>You are viewing <strong>{username}</strong>'s panel ({role})</span>
-            <button
-              onClick={goBackToSuperadmin}
-              style={{
-                marginLeft: 'auto', padding: '5px 14px', borderRadius: 7,
-                background: 'oklch(72% 0.16 55/0.2)', border: '1px solid oklch(72% 0.16 55/0.5)',
-                color: 'oklch(88% 0.14 55)', cursor: 'pointer', fontSize: 12.5, fontWeight: 600,
-              }}>
-              ← Back to Superadmin
-            </button>
+          <div className="viewing">
+            <span>You are looking at <strong>{username}</strong>'s panel ({role}).</span>
+            <button onClick={goBackToSuperadmin}>Back to my panel</button>
           </div>
         )}
-        <TopBar page={page} theme={theme} toggleTheme={toggleTheme} onAddUser={() => setAddOpen(true)} username={username} onMenuToggle={() => setSidebarOpen(o => !o)}/>
+        <TopBar page={page} head={head} theme={theme} toggleTheme={toggleTheme} action={action} role={role} onPick={pickResult}/>
         <div key={page}>
           {content}
         </div>
       </main>
 
-      <div className="toast-host">
+      <BottomNav page={page} setPage={navigate} role={role} onMore={() => setSidebarOpen(true)}/>
+
+      <div className="toast-host" role="status">
         {toasts.map(t => (
           <div key={t.id} className="toast">
-            <Icons.Check size={14} style={{color:'var(--accent)'}}/> {t.msg}
+            {t.msg}
           </div>
         ))}
       </div>

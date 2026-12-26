@@ -26,10 +26,10 @@ const PROTO_DISPLAY = {
 };
 
 // ── InboundsPage ──────────────────────────────────────────────────────────────
-const InboundsPage = ({ pushToast, onInboundsChange }) => {
+const InboundsPage = ({ pushToast, onInboundsChange, addOpen, setAddOpen }) => {
   const [inbounds, setInbounds] = React.useState([]);
   const [loading, setLoading] = React.useState(true);
-  const [showAdd, setShowAdd] = React.useState(false);
+  const [info, setInfo] = React.useState(null);   // live routes, see /api/routes
   const [editTarget, setEditTarget] = React.useState(null);
 
   const load = () => {
@@ -43,144 +43,82 @@ const InboundsPage = ({ pushToast, onInboundsChange }) => {
       .catch(() => setLoading(false));
   };
 
-  React.useEffect(() => { load(); }, []);
+  const loadRoutes = () => fetch('/api/routes').then(r => { if (!r.ok) throw 0; return r.json(); }).then(setInfo).catch(() => {});
+  React.useEffect(() => { load(); loadRoutes(); }, []);
 
-  const toggle = (id, enabled) => {
-    fetch(`/api/inbounds/${id}`, {
-      method: 'PUT', headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({enabled: !enabled})
-    })
-      .then(r => r.json())
-      .then(() => { load(); pushToast('Inbound updated'); })
-      .catch(() => pushToast('Update failed'));
-  };
+  const send = (url, opts, done) => fetch(url, opts)
+    .then(r => r.json().catch(() => ({})).then(d => { if (!r.ok) throw new Error(d.error); return d; }))
+    .then(() => { load(); loadRoutes(); pushToast(done); })
+    .catch(e => { load(); pushToast(e.message || 'That did not work. Try again.'); });
 
-  const deleteInbound = (id) => {
-    if (!confirm('Delete this inbound?')) return;
-    fetch(`/api/inbounds/${id}`, {method:'DELETE'})
-      .then(() => { load(); pushToast('Inbound deleted'); })
-      .catch(() => pushToast('Delete failed'));
-  };
+  const toggle = (ib) => send(`/api/inbounds/${ib.id}`, {
+    method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ enabled: !ib.enabled }),
+  }, `${ib.tag} is ${ib.enabled ? 'off' : 'on'}`);
 
-  const secBadge = (ib) => {
-    if (ib.tls === 'reality') return <span className="badge info"><Icons.Shield size={10}/> Reality</span>;
-    if (ib.tls === 'tls')     return <span className="badge"><span className="dot"/>TLS</span>;
-    return null;
+  const deleteInbound = (ib) => {
+    if (!confirm(`Delete ${ib.tag}? Its ${ib.user_count || 0} users lose this config.`)) return;
+    send(`/api/inbounds/${ib.id}`, { method:'DELETE' }, `${ib.tag} deleted`);
   };
 
   const netLabel = (ib) => {
+    if (ib.proto.toUpperCase() === 'SHADOWSOCKS') return 'TCP and UDP';
     const t = ib.transport || ib.network || 'tcp';
-    if (t === 'reality') return 'TCP';
-    if (t === 'mkcp') return 'KCP';
-    if (t === 'httpupgrade') return 'H-UP';
-    return t.toUpperCase();
+    const net = { reality:'TCP', mkcp:'KCP', httpupgrade:'HTTP Upgrade', ws:'WebSocket' }[t] || t.toUpperCase();
+    return ib.tls && ib.tls !== 'none' ? `${net}, ${ib.tls === 'tls' ? 'TLS' : 'Reality'}` : net;
   };
 
+  const routeOf = (id) => info && info.routes.find(r => r.id === id);
+  const placeOf = (cc) => (PLACES[cc] || [countryName(cc)])[0];
+  const hops = (r) => [
+    r.entry && (cdnName(r.entry) || placeOf(r.entry.cc)),
+    placeOf(info.hub_cc),
+    r.exit && r.exit.name,
+  ].filter(Boolean);
+
+  // Where the traffic really leaves decides the group, not the flag typed in the form.
+  const groups = {};
+  inbounds.forEach(ib => {
+    const r = routeOf(ib.id);
+    const cc = r ? (r.exit ? r.exit.cc : info.hub_cc) : ib.country;
+    (groups[cc || ''] = groups[cc || ''] || []).push([ib, r]);
+  });
+  const order = Object.keys(groups).sort((a, b) => groups[b].length - groups[a].length || a.localeCompare(b));
+
   return (
-    <div className="page" data-screen-label="inbounds">
-      {/* KPI strip */}
-      <div className="inb-kpi-strip">
-        {[
-          { label:'Total inbounds',   value: inbounds.length,                              sub:`${inbounds.filter(i=>i.enabled).length} enabled`,     icon:'Inbound',  tone:'accent' },
-          { label:'Reality-secured',  value: inbounds.filter(i=>i.tls==='reality').length, sub:'VLESS · Reality',                                      icon:'Shield',   tone:'info'   },
-          { label:'Active protocols', value: new Set(inbounds.filter(i=>i.enabled).map(i=>i.proto)).size, sub:'across enabled inbounds',               icon:'Activity', tone:'warn'   },
-        ].map((s, i) => {
-          const Icon = Icons[s.icon];
-          return (
-            <div key={i} className="card kpi hover">
-              <div className="kpi-head">
-                <div className={`kpi-icon ${s.tone}`}><Icon size={14}/></div>
-                <span>{s.label}</span>
+    <div className="page stack">
+      {loading && <div className="card empty">Loading…</div>}
+      {!loading && !inbounds.length && <div className="card empty"><strong>No inbounds yet</strong>Users need at least one to connect.</div>}
+      {!loading && order.map(cc => (
+        <section key={cc} className="card" style={{padding:'22px 24px 8px'}}>
+          <div style={{display:'flex', alignItems:'baseline', gap:14, paddingBottom:16}}>
+            <h2 className="display" style={{margin:0, fontSize:24}}>{cc ? countryName(cc) : 'Country not known'}</h2>
+            <span style={{color:'var(--muted)'}}>{groups[cc].filter(([ib]) => ib.enabled).length} of {groups[cc].length} on</span>
+          </div>
+          {groups[cc].map(([ib, r]) => (
+            <div key={ib.id} className={`inb${ib.enabled ? '' : ' off'}`}>
+              <div style={{flex:'1.2 1 170px', minWidth:0}}>
+                <div style={{fontSize:16, fontWeight:700, overflowWrap:'anywhere'}}>{ib.tag}</div>
+                {r && !r.ok ? <Badge kind="down">Exit is not answering</Badge>
+                  : <div style={{color:'var(--muted)'}}>Port {ib.server_port && ib.server_port !== ib.port ? `${ib.server_port} to ${ib.port}` : ib.port}</div>}
               </div>
-              <div className="kpi-value"><Ticker value={s.value}/></div>
-              <div style={{fontSize:12, color:'var(--muted)'}}>{s.sub}</div>
+              <div style={{flex:'1.7 1 260px', display:'flex', flexWrap:'wrap', gap:8}}>
+                {r && hops(r).map((h, i) => <span key={i} className="hop"><i/>{h}</span>)}
+              </div>
+              <div style={{flex:'.9 1 120px', color:'var(--muted)'}}>{INBOUND_PROTOCOLS.find(p => p.toUpperCase() === ib.proto.toUpperCase()) || ib.proto}<br/>{netLabel(ib)}</div>
+              <div style={{flex:'.5 1 70px'}}><strong>{ib.user_count || 0}</strong> <span style={{color:'var(--muted)'}}>{ib.user_count === 1 ? 'user' : 'users'}</span></div>
+              <button className={`switch keep${ib.enabled ? ' on' : ''}`} role="switch" aria-checked={!!ib.enabled} aria-label={`${ib.tag} on or off`} onClick={() => toggle(ib)}/>
+              <div className="keep" style={{display:'flex', alignItems:'center', gap:4}}>
+                <button className="btn btn-lg" onClick={() => setEditTarget(ib)}>Edit</button>
+                {ib.out_server_id ? <RoutingCheckBtn inboundId={ib.id}/> : <span style={{width:44}}/>}
+                <button className="icon-btn" style={{background:'transparent', color:'var(--danger)'}} title={`Delete ${ib.tag}`} aria-label={`Delete ${ib.tag}`} onClick={() => deleteInbound(ib)}><Icons.Trash size={18}/></button>
+              </div>
             </div>
-          );
-        })}
-      </div>
+          ))}
+        </section>
+      ))}
 
-      <div className="card">
-        <div className="section-head">
-          <div>
-            <div className="section-title">Inbound configurations</div>
-            <div className="section-sub">Routing rules for incoming traffic</div>
-          </div>
-          <button className="btn btn-primary" onClick={() => setShowAdd(true)}>
-            <Icons.Plus size={14}/> New inbound
-          </button>
-        </div>
-
-        {loading && <div style={{padding:40, textAlign:'center', color:'var(--muted)'}}>Loading…</div>}
-        {!loading && inbounds.length === 0 && (
-          <div style={{padding:40, textAlign:'center', color:'var(--muted)'}}>No inbounds yet.</div>
-        )}
-        {!loading && inbounds.length > 0 && (
-          <div className="inb-card-grid">
-            {inbounds.map(ib => (
-              <div key={ib.id} style={{
-                border:'1px solid var(--border)', borderRadius:'var(--r-lg)',
-                background:'var(--surface-2)', padding:14,
-                opacity: ib.enabled ? 1 : 0.55,
-                transition:'all var(--motion-fast)'
-              }}>
-                <div style={{display:'flex', alignItems:'flex-start', justifyContent:'space-between', marginBottom:10}}>
-                  <div>
-                    <div style={{display:'flex', alignItems:'center', gap:6, marginBottom:4, flexWrap:'wrap'}}>
-                      <span className={`proto-chip ${(ib.proto||'').toLowerCase()}`}>{ib.proto}</span>
-                      {secBadge(ib)}
-                    </div>
-                    <div style={{fontFamily:'var(--font-mono)', fontWeight:500, fontSize:13.5}}>{ib.tag}</div>
-                    {ib.server_addr && (
-                      <div style={{fontSize:11, color:'var(--accent)', fontFamily:'var(--font-mono)', marginTop:2}}>
-                        {ib.server_addr}{ib.server_port && ib.server_port !== ib.port ? `:${ib.server_port}` : ''}
-                      </div>
-                    )}
-                    {ib.out_server_id && (
-                      <div style={{
-                        display:'inline-flex', alignItems:'center', gap:4, marginTop:3,
-                        fontSize:10.5, padding:'1px 7px', borderRadius:'var(--r-sm)',
-                        background:'oklch(72% 0.18 140 / 0.12)',
-                        color:'oklch(60% 0.18 140)', fontWeight:600,
-                      }}>
-                        <span style={{width:5,height:5,borderRadius:'50%',background:'oklch(72% 0.18 140)',display:'inline-block'}}/>
-                        Exit via server #{ib.out_server_id}
-                      </div>
-                    )}
-                  </div>
-                  <div className={`switch ${ib.enabled ? 'on' : ''}`} onClick={() => toggle(ib.id, ib.enabled)}/>
-                </div>
-                <div className="inb-stats-row">
-                  {[
-                    {label:'Port',  value: ib.server_port && ib.server_port !== ib.port ? `${ib.server_port}→${ib.port}` : ib.port},
-                    {label:'Net',   value: netLabel(ib)},
-                    {label:'Sec',   value: ib.tls || 'none'},
-                    {label:'Users', value: ib.user_count || 0},
-                  ].map(c => (
-                    <div key={c.label}>
-                      <div style={{fontSize:10, color:'var(--muted)', textTransform:'uppercase', letterSpacing:'0.08em'}}>{c.label}</div>
-                      <div className="num" style={{fontSize:14, marginTop:2}}>{c.value}</div>
-                    </div>
-                  ))}
-                </div>
-                <div style={{display:'flex', gap:6, marginTop:14}}>
-                  <button className="btn btn-ghost" style={{padding:'5px 10px', fontSize:12}} onClick={() => setEditTarget(ib)}>
-                    <Icons.Edit size={12}/> Edit
-                  </button>
-                  {ib.out_server_id && (
-                    <RoutingCheckBtn inboundId={ib.id}/>
-                  )}
-                  <button className="btn btn-ghost" style={{padding:'5px 10px', fontSize:12, marginLeft:'auto', color:'var(--danger)'}} onClick={() => deleteInbound(ib.id)}>
-                    <Icons.Trash size={12}/>
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {showAdd   && <InboundModal onClose={() => setShowAdd(false)}   onSave={() => { load(); setShowAdd(false);   pushToast('Inbound created'); }} pushToast={pushToast}/>}
-      {editTarget && <InboundModal inbound={editTarget} onClose={() => setEditTarget(null)} onSave={() => { load(); setEditTarget(null); pushToast('Inbound updated'); }} pushToast={pushToast}/>}
+      {addOpen && <InboundModal onClose={() => setAddOpen(false)} onSave={() => { load(); loadRoutes(); setAddOpen(false); pushToast('Inbound created'); }} pushToast={pushToast}/>}
+      {editTarget && <InboundModal inbound={editTarget} onClose={() => setEditTarget(null)} onSave={() => { load(); loadRoutes(); setEditTarget(null); pushToast('Inbound updated'); }} pushToast={pushToast}/>}
     </div>
   );
 };
@@ -201,33 +139,19 @@ const RoutingCheckBtn = ({ inboundId }) => {
   };
 
   return (
-    <div style={{ position: 'relative', display: 'inline-block' }}>
-      <button className="btn btn-ghost" style={{ padding: '5px 10px', fontSize: 12 }} onClick={check} disabled={checking}>
-        {checking ? '⏳' : '🔍'} {checking ? 'Checking…' : 'Check route'}
-      </button>
+    <div style={{ position:'relative' }}>
+      <button className="icon-btn" style={{background:'transparent'}} title="Check the route" aria-label="Check the route" onClick={check} disabled={checking}><Icons.Activity size={18} /></button>
       {result && (
-        <div style={{
-          position: 'absolute', bottom: '110%', left: 0, zIndex: 100,
-          background: 'var(--surface)', border: '1px solid var(--border)',
-          borderRadius: 'var(--r-md)', padding: '10px 12px', minWidth: 280,
-          fontSize: 12, lineHeight: 1.6, boxShadow: '0 4px 16px rgba(0,0,0,0.3)',
-        }}>
-          <div style={{
-            fontWeight: 600, marginBottom: 4,
-            color: result.ok ? 'oklch(60% 0.18 140)' : 'var(--danger)',
-          }}>{result.message}</div>
-          {result.server && (
-            <div style={{ color: 'var(--muted)', fontSize: 11.5 }}>
-              Server: {result.server.name} ({result.server.ip}:{result.port})<br/>
-              Reachable: {result.reachable ? '✅' : '❌'} ·
-              Outbound: {result.has_outbound ? '✅' : '❌'} ·
-              Rule: {result.has_rule ? '✅' : '❌'}
+        <div style={{ position:'absolute', bottom:'calc(100% + 8px)', right:0, zIndex:30, width:290, padding:18, borderRadius:18,
+          background:'var(--elevated)', border:'1px solid var(--border)', boxShadow:'var(--shadow-lg)' }}>
+          <Badge kind={result.ok ? 'active' : 'down'}>{result.ok ? 'This route works' : 'This route is broken'}</Badge>
+          {result.server ? (
+            <div style={{ marginTop:8 }}>
+              <div>{result.server.name} {result.reachable ? 'answers' : 'does not answer'}</div>
+              <div style={{ color:'var(--muted)' }}>{result.has_outbound && result.has_rule ? 'Xray sends this inbound there.' : 'Xray has no rule for it yet.'}</div>
             </div>
-          )}
-          <button style={{
-            marginTop: 6, fontSize: 10.5, color: 'var(--muted)',
-            background: 'none', border: 'none', cursor: 'pointer', padding: 0,
-          }} onClick={e => { e.stopPropagation(); setResult(null); }}>✕ close</button>
+          ) : <div style={{ marginTop:8 }}>{result.message}</div>}
+          <button className="btn btn-sm" style={{ marginTop:12 }} onClick={() => setResult(null)}>Close</button>
         </div>
       )}
     </div>
@@ -475,8 +399,8 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
     <div style={{display:'flex', alignItems:'center', justifyContent:'space-between',
       padding:'8px 10px', background:'var(--bg)', borderRadius:'var(--r-md)', border:'1px solid var(--border-soft)'}}>
       <div>
-        <div style={{fontSize:12.5, fontWeight:500}}>{label}</div>
-        {desc && <div style={{fontSize:11.5, color:'var(--muted)', marginTop:1}}>{desc}</div>}
+        <div style={{fontSize:13, fontWeight:500}}>{label}</div>
+        {desc && <div style={{fontSize:12, color:'var(--muted)', marginTop:1}}>{desc}</div>}
       </div>
       <div className={`switch ${value ? 'on' : ''}`} onClick={onChange}/>
     </div>
@@ -484,7 +408,7 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" style={{maxWidth:560}} onClick={e => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" style={{maxWidth:560}} onClick={e => e.stopPropagation()}>
 
         {/* Head */}
         <div className="modal-head">
@@ -492,18 +416,18 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
             <div className="modal-title">{editing ? 'Edit inbound' : 'New inbound'}</div>
             <div style={{fontSize:12, color:'var(--muted)', marginTop:2}}>
               {editing
-                ? <span className="mono" style={{fontSize:11}}>{inbound.tag}</span>
+                ? <span className="mono" style={{fontSize:12}}>{inbound.tag}</span>
                 : 'Protocol · Transport · Security · Sniffing'}
             </div>
           </div>
-          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={15}/></button>
+          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={16}/></button>
         </div>
 
         {/* Tab bar */}
         <div style={{display:'flex', borderBottom:'1px solid var(--border)', padding:'0 18px', background:'var(--surface)'}}>
           {TABS.map(t => (
             <button key={t} onClick={() => setTab(t)} style={{
-              padding:'9px 14px', fontSize:12.5, fontWeight: tab===t ? 600 : 400,
+              padding:'9px 14px', fontSize:13, fontWeight: tab===t ? 600 : 400,
               color: tab===t ? 'var(--accent)' : 'var(--text-2)',
               background:'none', border:'none', cursor:'pointer',
               borderBottom: tab===t ? '2px solid var(--accent)' : '2px solid transparent',
@@ -563,7 +487,7 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
               <div className="field" style={{marginBottom:0}}>
                 <label className="field-label">Server location (country code)</label>
                 <input className="input mono" maxLength={2} placeholder="DE"
-                  style={{textTransform:'uppercase'}}
+                  style={{}}
                   value={country}
                   onChange={e=>setCountry(e.target.value.toUpperCase().replace(/[^A-Z]/g,'').slice(0,2))}/>
                 <span className="field-hint">
@@ -577,10 +501,10 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
                 <input className="input" placeholder="{username} | {remain_data} left" value={configName} onChange={e=>setConfigName(e.target.value)}/>
                 <span className="field-hint">
                   Leave blank to use the username.&nbsp;
-                  Variables: <code style={{fontSize:10.5}}>{'{username}'}</code>&nbsp;
-                  <code style={{fontSize:10.5}}>{'{remain_data}'}</code>&nbsp;
-                  <code style={{fontSize:10.5}}>{'{remain_days}'}</code>&nbsp;
-                  <code style={{fontSize:10.5}}>{'{traffic_limit}'}</code>
+                  Variables: <code style={{fontSize:12}}>{'{username}'}</code>&nbsp;
+                  <code style={{fontSize:12}}>{'{remain_data}'}</code>&nbsp;
+                  <code style={{fontSize:12}}>{'{remain_days}'}</code>&nbsp;
+                  <code style={{fontSize:12}}>{'{traffic_limit}'}</code>
                 </span>
               </div>
             </div>
@@ -607,12 +531,12 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
                     <div style={{ fontSize: 12, color: 'var(--muted)' }}>Checking server…</div>
                   ) : outServerStatus?.ready ? (
                     <div style={{
-                      fontSize: 11.5, padding: '8px 12px', borderRadius: 'var(--r-md)',
-                      background: 'oklch(72% 0.18 140 / 0.07)',
-                      border: '1px solid oklch(72% 0.18 140 / 0.3)',
-                      color: 'oklch(55% 0.18 140)', lineHeight: 1.6,
+                      fontSize:12, padding: '8px 12px', borderRadius: 'var(--r-md)',
+                      background: 'var(--accent-tint)',
+                      border: '1px solid color-mix(in srgb, var(--accent) 30%, transparent)',
+                      color: 'var(--accent)', lineHeight: 1.6,
                     }}>
-                      ✅ Bridge configured —&nbsp;
+                      Bridge configured —&nbsp;
                       <span style={{ fontFamily: 'var(--font-mono)' }}>
                         {outServerStatus.protocol?.toUpperCase()} :{outServerStatus.port}
                       </span>
@@ -622,12 +546,12 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
                     </div>
                   ) : (
                     <div style={{
-                      fontSize: 11.5, padding: '8px 12px', borderRadius: 'var(--r-md)',
-                      background: 'oklch(68% 0.20 25 / 0.08)',
-                      border: '1px solid oklch(68% 0.20 25 / 0.3)',
+                      fontSize:12, padding: '8px 12px', borderRadius: 'var(--r-md)',
+                      background: 'var(--danger-tint)',
+                      border: '1px solid color-mix(in srgb, var(--danger) 30%, transparent)',
                       color: 'var(--danger)', lineHeight: 1.7,
                     }}>
-                      ⚠️ Xray bridge not yet configured on this server.<br/>
+                      ️ Xray bridge not yet configured on this server.<br/>
                       <span style={{ color: 'var(--text-2)' }}>
                         Go to <strong>Servers</strong> → find this server → expand <strong>Xray bridge</strong>
                         → copy the install command, run it on the server, then click <strong>Activate</strong>.
@@ -641,7 +565,7 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
             {/* Shadowsocks */}
             {proto === 'Shadowsocks' && (
               <Section>
-                <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)', textTransform:'uppercase', letterSpacing:'0.07em'}}>Shadowsocks</div>
+                <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)'}}>Shadowsocks</div>
                 <div className="field" style={{marginBottom:0}}>
                   <label className="field-label">Cipher method</label>
                   <select className="select" value={ssMethod} onChange={e=>setSsMethod(e.target.value)}>
@@ -651,8 +575,8 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
                 <div className="field" style={{marginBottom:0}}>
                   <label className="field-label" style={{display:'flex',alignItems:'center',justifyContent:'space-between'}}>
                     <span>Password / PSK</span>
-                    <button className="btn btn-ghost" style={{padding:'2px 8px',fontSize:11}} onClick={genUUID}>
-                      <Icons.Refresh size={11}/> Generate
+                    <button className="btn btn-ghost" style={{padding:'2px 8px',fontSize:12}} onClick={genUUID}>
+                      <Icons.Refresh size={16}/> Generate
                     </button>
                   </label>
                   <input className="input mono" placeholder="pre-shared key" value={ssPassword} onChange={e=>setSsPassword(e.target.value)}/>
@@ -663,7 +587,7 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
             {/* SOCKS */}
             {proto === 'SOCKS' && (
               <Section>
-                <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)', textTransform:'uppercase', letterSpacing:'0.07em'}}>SOCKS proxy</div>
+                <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)'}}>SOCKS proxy</div>
                 <div className="field-row" style={{marginBottom:0}}>
                   <div className="field" style={{marginBottom:0}}>
                     <label className="field-label">Authentication</label>
@@ -690,15 +614,15 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
                   <div>
                     <label className="field-label" style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:6}}>
                       <span>Accounts</span>
-                      <button className="btn btn-ghost" style={{padding:'2px 8px',fontSize:11}} onClick={()=>addAccount(setSocksAccounts)}>
-                        <Icons.Plus size={11}/> Add
+                      <button className="btn btn-ghost" style={{padding:'2px 8px',fontSize:12}} onClick={()=>addAccount(setSocksAccounts)}>
+                        <Icons.Plus size={16}/> Add
                       </button>
                     </label>
                     {socksAccounts.map((a,i)=>(
                       <div key={i} style={{display:'flex',gap:6,marginBottom:6,alignItems:'center'}}>
                         <input className="input mono" style={{flex:1}} placeholder="username" value={a.user} onChange={e=>updateAccount(setSocksAccounts,i,'user',e.target.value)}/>
                         <input className="input mono" style={{flex:1}} placeholder="password" type="password" value={a.pass} onChange={e=>updateAccount(setSocksAccounts,i,'pass',e.target.value)}/>
-                        {socksAccounts.length > 1 && <button className="icon-btn-sm danger" onClick={()=>removeAccount(setSocksAccounts,i)}><Icons.Trash size={12}/></button>}
+                        {socksAccounts.length > 1 && <button className="icon-btn-sm danger" onClick={()=>removeAccount(setSocksAccounts,i)}><Icons.Trash size={16}/></button>}
                       </div>
                     ))}
                   </div>
@@ -709,7 +633,7 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
             {/* HTTP */}
             {proto === 'HTTP' && (
               <Section>
-                <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)', textTransform:'uppercase', letterSpacing:'0.07em'}}>HTTP proxy</div>
+                <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)'}}>HTTP proxy</div>
                 <ToggleRow
                   label="Transparent mode"
                   desc="Forward all HTTP requests, not just CONNECT proxy requests"
@@ -719,15 +643,15 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
                 <div>
                   <label className="field-label" style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:6}}>
                     <span>Basic auth accounts <span style={{color:'var(--muted)',fontWeight:400}}>(optional — leave empty for open proxy)</span></span>
-                    <button className="btn btn-ghost" style={{padding:'2px 8px',fontSize:11}} onClick={()=>addAccount(setHttpAccounts)}>
-                      <Icons.Plus size={11}/> Add
+                    <button className="btn btn-ghost" style={{padding:'2px 8px',fontSize:12}} onClick={()=>addAccount(setHttpAccounts)}>
+                      <Icons.Plus size={16}/> Add
                     </button>
                   </label>
                   {httpAccounts.map((a,i)=>(
                     <div key={i} style={{display:'flex',gap:6,marginBottom:6,alignItems:'center'}}>
                       <input className="input mono" style={{flex:1}} placeholder="username" value={a.user} onChange={e=>updateAccount(setHttpAccounts,i,'user',e.target.value)}/>
                       <input className="input mono" style={{flex:1}} placeholder="password" type="password" value={a.pass} onChange={e=>updateAccount(setHttpAccounts,i,'pass',e.target.value)}/>
-                      {httpAccounts.length > 1 && <button className="icon-btn-sm danger" onClick={()=>removeAccount(setHttpAccounts,i)}><Icons.Trash size={12}/></button>}
+                      {httpAccounts.length > 1 && <button className="icon-btn-sm danger" onClick={()=>removeAccount(setHttpAccounts,i)}><Icons.Trash size={16}/></button>}
                     </div>
                   ))}
                 </div>
@@ -752,7 +676,7 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
                     cursor:'pointer', textAlign:'center', transition:'all var(--motion-fast)'
                   }}>
                     <div style={{fontWeight:600}}>{n.label}</div>
-                    <div style={{fontSize:10, color:'var(--muted)', marginTop:2}}>{n.desc}</div>
+                    <div style={{fontSize:12, color:'var(--muted)', marginTop:2}}>{n.desc}</div>
                   </button>
                 ))}
               </div>
@@ -761,7 +685,7 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
             {/* TCP */}
             {network === 'tcp' && (
               <Section>
-                <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)', textTransform:'uppercase', letterSpacing:'0.07em'}}>TCP / RAW settings</div>
+                <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)'}}>TCP / RAW settings</div>
                 <ToggleRow label="Accept PROXY protocol" desc="Read real client IP from upstream load balancer" value={tcpAcceptProxy} onChange={()=>setTcpAcceptProxy(v=>!v)}/>
                 <div className="field" style={{marginBottom:0}}>
                   <label className="field-label">Header obfuscation</label>
@@ -789,8 +713,8 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
             {network === 'xhttp' && (
               <Section>
                 <div style={{display:'flex', alignItems:'center', gap:8, marginBottom:2}}>
-                  <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)', textTransform:'uppercase', letterSpacing:'0.07em'}}>XHTTP settings</div>
-                  <span style={{fontSize:11, background:'oklch(72% 0.14 175 / 0.15)', color:'oklch(72% 0.14 175)', borderRadius:4, padding:'1px 6px'}}>Recommended — replaces WebSocket</span>
+                  <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)'}}>XHTTP settings</div>
+                  <span style={{fontSize:12, background:'var(--accent-tint)', color:'var(--accent)', borderRadius:4, padding:'1px 6px'}}>Recommended — replaces WebSocket</span>
                 </div>
                 <div className="field-row" style={{marginBottom:0}}>
                   <div className="field" style={{marginBottom:0}}>
@@ -821,8 +745,8 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
             {network === 'ws' && (
               <Section>
                 <div style={{display:'flex', alignItems:'center', gap:8, marginBottom:2}}>
-                  <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)', textTransform:'uppercase', letterSpacing:'0.07em'}}>WebSocket settings</div>
-                  <span style={{fontSize:11, background:'oklch(70% 0.18 30 / 0.12)', color:'oklch(65% 0.18 30)', borderRadius:4, padding:'1px 6px'}}>Deprecated — migrate to XHTTP</span>
+                  <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)'}}>WebSocket settings</div>
+                  <span style={{fontSize:12, background:'var(--warn-tint)', color:'var(--warn)', borderRadius:4, padding:'1px 6px'}}>Deprecated — migrate to XHTTP</span>
                 </div>
                 <div className="field-row" style={{marginBottom:0}}>
                   <div className="field" style={{marginBottom:0}}>
@@ -853,7 +777,7 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
             {/* gRPC */}
             {network === 'grpc' && (
               <Section>
-                <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)', textTransform:'uppercase', letterSpacing:'0.07em'}}>gRPC settings</div>
+                <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)'}}>gRPC settings</div>
                 <div className="field-row" style={{marginBottom:0}}>
                   <div className="field" style={{marginBottom:0}}>
                     <label className="field-label">Service name</label>
@@ -871,7 +795,7 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
             {/* mKCP */}
             {network === 'mkcp' && (
               <Section>
-                <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)', textTransform:'uppercase', letterSpacing:'0.07em'}}>mKCP settings</div>
+                <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)'}}>mKCP settings</div>
                 <div className="field-row" style={{marginBottom:0}}>
                   <div className="field" style={{marginBottom:0}}>
                     <label className="field-label">MTU (576–1460)</label>
@@ -909,7 +833,7 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
             {/* HTTPUpgrade */}
             {network === 'httpupgrade' && (
               <Section>
-                <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)', textTransform:'uppercase', letterSpacing:'0.07em'}}>HTTP Upgrade settings</div>
+                <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)'}}>HTTP Upgrade settings</div>
                 <div className="field-row" style={{marginBottom:0}}>
                   <div className="field" style={{marginBottom:0}}>
                     <label className="field-label">Path</label>
@@ -921,8 +845,8 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
                   </div>
                 </div>
                 <ToggleRow label="Accept PROXY protocol" desc="Read real client IP from upstream proxy" value={huAcceptProxy} onChange={()=>setHuAcceptProxy(v=>!v)}/>
-                <div style={{fontSize:11.5, color:'var(--muted)', padding:'5px 8px', background:'var(--bg)', borderRadius:'var(--r-sm)', border:'1px solid var(--border-soft)'}}>
-                  💡 Works well behind nginx/Cloudflare. Add TLS in the Security tab.
+                <div style={{fontSize:12, color:'var(--muted)', padding:'5px 8px', background:'var(--bg)', borderRadius:'var(--r-sm)', border:'1px solid var(--border-soft)'}}>
+                  Works well behind nginx/Cloudflare. Add TLS in the Security tab.
                 </div>
               </Section>
             )}
@@ -947,13 +871,13 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
                 ))}
               </div>
               {security === 'reality' && network !== 'tcp' && (
-                <span className="field-hint" style={{color:'var(--warn)'}}>⚠ Reality only works with TCP transport</span>
+                <span className="field-hint" style={{color:'var(--warn)'}}>Reality only works with TCP transport</span>
               )}
             </div>
 
             {/* None */}
             {security === 'none' && (
-              <div style={{padding:'20px', textAlign:'center', color:'var(--muted)', fontSize:12.5,
+              <div style={{padding:'20px', textAlign:'center', color:'var(--muted)', fontSize:13,
                 background:'var(--surface-2)', borderRadius:'var(--r-lg)', border:'1px solid var(--border)'}}>
                 No transport encryption. Use for local proxies or when TLS is terminated upstream by nginx / CDN.
               </div>
@@ -962,7 +886,7 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
             {/* TLS */}
             {security === 'tls' && (
               <Section>
-                <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)', textTransform:'uppercase', letterSpacing:'0.07em'}}>TLS certificate</div>
+                <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)'}}>TLS certificate</div>
                 <div className="field" style={{marginBottom:0}}>
                   <label className="field-label">Certificate file (.crt / .pem)</label>
                   <input className="input mono" placeholder="/etc/letsencrypt/live/domain/fullchain.pem" value={certFile} onChange={e=>setCertFile(e.target.value)}/>
@@ -972,8 +896,8 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
                   <input className="input mono" placeholder="/etc/letsencrypt/live/domain/privkey.pem" value={keyFile} onChange={e=>setKeyFile(e.target.value)}/>
                 </div>
                 <span className="field-hint">Leave blank to use the global cert in <b>Settings → TLS / Certs</b></span>
-                <div style={{borderTop:'1px dashed var(--border)', paddingTop:10, display:'flex', flexDirection:'column', gap:10}}>
-                  <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)', textTransform:'uppercase', letterSpacing:'0.07em'}}>TLS options</div>
+                <div style={{borderTop:'1px solid var(--border)', paddingTop:10, display:'flex', flexDirection:'column', gap:10}}>
+                  <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)'}}>TLS options</div>
                   <div className="field-row" style={{marginBottom:0}}>
                     <div className="field" style={{marginBottom:0}}>
                       <label className="field-label">SNI override (serverName)</label>
@@ -1007,7 +931,7 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
             {/* Reality */}
             {security === 'reality' && (
               <Section>
-                <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)', textTransform:'uppercase', letterSpacing:'0.07em'}}>Reality settings</div>
+                <div style={{fontSize:12, fontWeight:700, color:'var(--text-2)'}}>Reality settings</div>
                 <div className="field-row" style={{marginBottom:0}}>
                   <div className="field" style={{marginBottom:0}}>
                     <label className="field-label">Destination (dest)</label>
@@ -1021,8 +945,8 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
                 <div className="field" style={{marginBottom:0}}>
                   <label className="field-label" style={{display:'flex',alignItems:'center',justifyContent:'space-between'}}>
                     <span>Private key (x25519)</span>
-                    <button className="btn btn-ghost" style={{padding:'2px 8px',fontSize:11}} onClick={genKeys}>
-                      <Icons.Key size={11}/> Generate pair
+                    <button className="btn btn-ghost" style={{padding:'2px 8px',fontSize:12}} onClick={genKeys}>
+                      <Icons.Key size={16}/> Generate pair
                     </button>
                   </label>
                   <input className="input mono" placeholder="x25519 private key" value={privateKey} onChange={e=>setPrivateKey(e.target.value)}/>
@@ -1035,8 +959,8 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
                   <div className="field" style={{marginBottom:0}}>
                     <label className="field-label" style={{display:'flex',alignItems:'center',justifyContent:'space-between'}}>
                       <span>Short ID</span>
-                      <button className="btn btn-ghost" style={{padding:'2px 6px',fontSize:10}} onClick={genShortId}>
-                        <Icons.Refresh size={10}/> Random
+                      <button className="btn btn-ghost" style={{padding:'2px 6px',fontSize:12}} onClick={genShortId}>
+                        <Icons.Refresh size={16}/> Random
                       </button>
                     </label>
                     <input className="input mono" placeholder="e.g. e648da1f" value={shortId} onChange={e=>setShortId(e.target.value)}/>
@@ -1081,15 +1005,15 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
                     }}>
                       <div style={{
                         width:16, height:16, borderRadius:4, flexShrink:0,
-                        background: item.state ? 'var(--accent)' : 'transparent',
+                        background: item.state ? 'var(--fill)' : 'transparent',
                         border: item.state ? '1.5px solid var(--accent)' : '1.5px solid var(--border)',
                         display:'flex', alignItems:'center', justifyContent:'center'
                       }}>
-                        {item.state && <Icons.Check size={9} style={{color:'white'}}/>}
+                        {item.state && <span style={{color:'#fff', display:'grid'}}><Icons.Check size={14} sw={3}/></span>}
                       </div>
                       <div>
-                        <div style={{fontSize:12.5, fontWeight:600}}>{item.label}</div>
-                        <div style={{fontSize:11, color:'var(--muted)'}}>{item.desc}</div>
+                        <div style={{fontSize:13, fontWeight:600}}>{item.label}</div>
+                        <div style={{fontSize:12, color:'var(--muted)'}}>{item.desc}</div>
                       </div>
                     </div>
                   ))}
@@ -1103,7 +1027,7 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
                 onChange={()=>setSniffRouteOnly(v=>!v)}
               />
             </>) : (
-              <div style={{padding:'20px', textAlign:'center', color:'var(--muted)', fontSize:12.5,
+              <div style={{padding:'20px', textAlign:'center', color:'var(--muted)', fontSize:13,
                 background:'var(--surface-2)', borderRadius:'var(--r-lg)', border:'1px solid var(--border)'}}>
                 Sniffing is off. Enable it to extract domains from traffic for advanced routing rules.
               </div>
@@ -1172,7 +1096,7 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
                 background:'var(--surface-2)', borderRadius:'var(--r-md)',
                 border:'1px solid var(--border)', fontSize:12, color:'var(--muted)',
               }}>
-                <Icons.Shield size={13} style={{marginTop:1, flexShrink:0}}/>
+                <Icons.Shield size={16} style={{marginTop:1, flexShrink:0}}/>
                 <span>
                   {accessMode === 'whitelist'
                     ? 'Server IP, 127.0.0.1, and public DNS servers (8.8.8.8, 1.1.1.1) are always allowed automatically. Domain rules require sniffing to be enabled.'
@@ -1192,11 +1116,11 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
             <span className={`proto-chip ${proto.toLowerCase()}`}>{proto}</span>
             <span style={{color:'var(--muted)'}}>{network.toUpperCase()}</span>
             {security !== 'none' && <span className="badge info">{security.toUpperCase()}</span>}
-            {sniffEnabled && <span className="badge" style={{fontSize:10}}>sniff</span>}
+            {sniffEnabled && <span className="badge" style={{fontSize:12}}>sniff</span>}
             {accessMode !== 'none' && (
               <span className="badge" style={{
-                fontSize:10,
-                background: accessMode==='whitelist' ? 'var(--accent-tint)' : 'var(--danger-tint,rgba(255,80,80,0.12))',
+                fontSize:12,
+                background: accessMode==='whitelist' ? 'var(--accent-tint)' : 'var(--danger-tint,var(--danger-tint))',
                 color: accessMode==='whitelist' ? 'var(--accent)' : 'var(--danger)',
                 border: `1px solid ${accessMode==='whitelist' ? 'var(--accent)' : 'var(--danger)'}`,
               }}>{accessMode}</span>
@@ -1205,7 +1129,7 @@ const InboundModal = ({ inbound, onClose, onSave, pushToast }) => {
           <div style={{display:'flex', gap:8}}>
             <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
             <button className="btn btn-primary" onClick={save} disabled={saving || !tag}>
-              <Icons.Check size={14}/> {saving ? 'Saving…' : (editing ? 'Update' : 'Create')}
+              <Icons.Check size={16}/> {saving ? 'Saving…' : (editing ? 'Update' : 'Create')}
             </button>
           </div>
         </div>

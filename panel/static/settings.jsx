@@ -40,6 +40,7 @@ const SettingsPage = ({ pushToast }) => {
       .then(r => r.json())
       .then(d => {
         setSaving(false);
+        if (d.error) { pushToast(d.error); return; }
         setXrayBinaryExists(!!d.binary_exists);
         pushToast('Settings saved');
         loadStatus();
@@ -137,7 +138,7 @@ const SettingsPage = ({ pushToast }) => {
                 }}>
                   <div>
                     <div style={{fontSize:13, fontWeight:500}}>Subscription info entry</div>
-                    <div style={{fontSize:11.5, color:'var(--muted)', marginTop:2}}>
+                    <div style={{fontSize:12, color:'var(--muted)', marginTop:2}}>
                       Prepend a non-connectable entry in each user's subscription showing remaining data &amp; days
                     </div>
                   </div>
@@ -151,7 +152,7 @@ const SettingsPage = ({ pushToast }) => {
                 </div>
                 <div style={{display:'flex', justifyContent:'flex-end'}}>
                   <button className="btn btn-primary" onClick={saveSettings} disabled={saving}>
-                    <Icons.Check size={14}/> {saving ? 'Saving…' : 'Save settings'}
+                    <Icons.Check size={16}/> {saving ? 'Saving…' : 'Save settings'}
                   </button>
                 </div>
               </div>
@@ -187,10 +188,10 @@ const SettingsPage = ({ pushToast }) => {
                 <div style={{
                   display:'flex', gap:10, alignItems:'flex-start',
                   padding:'10px 12px', borderRadius:'var(--r-md)',
-                  background:'oklch(72% 0.14 240 / 0.08)', border:'1px solid oklch(72% 0.14 240 / 0.25)',
-                  fontSize:12.5, color:'oklch(72% 0.14 240)'
+                  background:'var(--accent-tint)', border:'1px solid color-mix(in srgb, var(--accent) 25%, transparent)',
+                  fontSize:13, color:'var(--accent)'
                 }}>
-                  <Icons.Shield size={14} style={{marginTop:1, flexShrink:0}}/>
+                  <Icons.Shield size={16} style={{marginTop:1, flexShrink:0}}/>
                   <div>
                     These paths are used when a WS or gRPC inbound has <b>TLS</b> selected but no
                     per-inbound cert is configured. Typically your Let's Encrypt <code style={{fontFamily:'var(--font-mono)'}}>fullchain.pem</code> and <code style={{fontFamily:'var(--font-mono)'}}>privkey.pem</code>.
@@ -230,10 +231,10 @@ const SettingsPage = ({ pushToast }) => {
                         background:'var(--surface-2)', border:'1px solid var(--border)',
                         display:'flex', alignItems:'center', gap:8
                       }}>
-                        <Icons.Shield size={12} style={{color: f.val ? 'var(--accent)' : 'var(--muted)'}}/>
+                        <Icons.Shield size={16} style={{color: f.val ? 'var(--accent)' : 'var(--muted)'}}/>
                         <div>
-                          <div style={{color:'var(--muted)', fontSize:11}}>{f.label}</div>
-                          <div style={{fontFamily:'var(--font-mono)', fontSize:11, marginTop:2, wordBreak:'break-all'}}>
+                          <div style={{color:'var(--muted)', fontSize:12}}>{f.label}</div>
+                          <div style={{fontSize:12, marginTop:2, wordBreak:'break-all'}}>
                             {f.val || <span style={{color:'var(--muted)'}}>not set</span>}
                           </div>
                         </div>
@@ -244,7 +245,7 @@ const SettingsPage = ({ pushToast }) => {
 
                 <div style={{display:'flex', justifyContent:'flex-end', marginTop:4}}>
                   <button className="btn btn-primary" onClick={saveSettings} disabled={saving}>
-                    <Icons.Check size={14}/> {saving ? 'Saving…' : 'Save certificates'}
+                    <Icons.Check size={16}/> {saving ? 'Saving…' : 'Save certificates'}
                   </button>
                 </div>
               </div>
@@ -281,7 +282,7 @@ const SettingsPage = ({ pushToast }) => {
                   </div>
                   <div style={{display:'flex', justifyContent:'flex-end'}}>
                     <button className="btn btn-primary" onClick={saveSettings} disabled={saving}>
-                      <Icons.Check size={14}/> {saving ? 'Saving…' : 'Save path'}
+                      <Icons.Check size={16}/> {saving ? 'Saving…' : 'Save path'}
                     </button>
                   </div>
                 </div>
@@ -301,21 +302,21 @@ const SettingsPage = ({ pushToast }) => {
                 <div style={{padding:'0 18px 18px', display:'flex', flexDirection:'column', gap:12}}>
                   <div style={{display:'flex', gap:8, flexWrap:'wrap'}}>
                     <button className="btn btn-primary" onClick={() => xrayAction('start')} disabled={xrayStatus === 'running' || !xrayBinaryExists}>
-                      <Icons.Power size={13}/> Start
+                      <Icons.Power size={16}/> Start
                     </button>
                     <button className="btn btn-ghost" onClick={() => xrayAction('restart')} disabled={!xrayBinaryExists}>
-                      <Icons.Refresh size={13}/> Restart
+                      <Icons.Refresh size={16}/> Restart
                     </button>
                     <button className="btn btn-ghost" style={{color:'var(--danger)'}} onClick={() => xrayAction('stop')} disabled={xrayStatus !== 'running'}>
-                      <Icons.Power size={13}/> Stop
+                      <Icons.Power size={16}/> Stop
                     </button>
                     <button className="btn btn-ghost" onClick={downloadConfig}>
-                      <Icons.Download size={13}/> Download config.json
+                      <Icons.Download size={16}/> Download config.json
                     </button>
                   </div>
                   {xrayMsg && (
                     <div style={{
-                      fontFamily:'var(--font-mono)', fontSize:12, padding:'8px 10px',
+                      fontSize:12, padding:'8px 10px',
                       background:'var(--surface-2)', border:'1px solid var(--border)',
                       borderRadius:'var(--r-md)', color: xrayStatus === 'running' ? 'var(--accent)' : 'var(--danger)',
                       wordBreak:'break-all'
@@ -326,10 +327,10 @@ const SettingsPage = ({ pushToast }) => {
                   {!xrayBinaryExists && (
                     <div style={{
                       display:'flex', alignItems:'center', gap:8, padding:'8px 10px',
-                      background:'oklch(68% 0.20 25 / 0.10)', border:'1px solid oklch(68% 0.20 25 / 0.3)',
-                      borderRadius:'var(--r-md)', fontSize:12.5, color:'var(--danger)'
+                      background:'var(--danger-tint)', border:'1px solid color-mix(in srgb, var(--danger) 30%, transparent)',
+                      borderRadius:'var(--r-md)', fontSize:13, color:'var(--danger)'
                     }}>
-                      <Icons.Zap size={13}/>
+                      <Icons.Zap size={16}/>
                       Binary not found at the path above. Set the correct path and click Save.
                     </div>
                   )}
@@ -386,7 +387,7 @@ const SettingsPage = ({ pushToast }) => {
                 </div>
                 <div style={{display:'flex', justifyContent:'flex-end'}}>
                   <button className="btn btn-primary" onClick={changePassword}>
-                    <Icons.Lock size={14}/> Update password
+                    <Icons.Lock size={16}/> Update password
                   </button>
                 </div>
               </div>
@@ -408,13 +409,10 @@ const SettingsPage = ({ pushToast }) => {
                 </div>
               </div>
               <div style={{padding:'0 18px 18px', display:'flex', gap:8, flexWrap:'wrap'}}>
-                <button className="btn btn-ghost" onClick={downloadConfig}><Icons.Download size={13}/> Export config.json</button>
+                <button className="btn btn-ghost" onClick={downloadConfig}><Icons.Download size={16}/> Export config.json</button>
                 <button className="btn btn-ghost" onClick={() => {
                   fetch('/api/generate-keys').then(r=>r.json()).then(d => pushToast(d.error || `New pub key: ${d.public_key.slice(0,16)}…`));
-                }}><Icons.Refresh size={13}/> Generate new keys</button>
-                <button className="btn btn-danger" onClick={() => {
-                  if (confirm('This will delete all user sessions. Continue?')) pushToast('Sessions wiped');
-                }}><Icons.Trash size={13}/> Wipe sessions</button>
+                }}><Icons.Refresh size={16}/> Generate new keys</button>
               </div>
             </div>
           )}
@@ -461,7 +459,7 @@ const XrayLogViewer = () => {
     const l = line.toLowerCase();
     if (l.includes('error') || l.includes('failed') || l.includes('fatal')) return 'var(--danger)';
     if (l.includes('warn') || l.includes('warning')) return 'var(--warn)';
-    if (l.includes('[panel]')) return 'oklch(72% 0.14 240)';
+    if (l.includes('[panel]')) return 'var(--accent)';
     return 'var(--text)';
   };
 
@@ -478,7 +476,7 @@ const XrayLogViewer = () => {
         </div>
         <div style={{display:'flex', gap:8, alignItems:'center'}}>
           <div className="toolbar-search" style={{width:180}}>
-            <Icons.Search size={13}/>
+            <Icons.Search size={16}/>
             <input
               value={filter}
               onChange={e => setFilter(e.target.value)}
@@ -491,22 +489,22 @@ const XrayLogViewer = () => {
             style={{padding:'5px 10px', fontSize:12, color: paused ? 'var(--accent)' : 'var(--muted)'}}
             onClick={() => setPaused(p => !p)}
           >
-            {paused ? <><Icons.Power size={12}/> Resume</> : <><Icons.Hash size={12}/> Pause</>}
+            {paused ? <>Resume</> : <>Pause</>}
           </button>
           <button className="btn btn-ghost" style={{padding:'5px 10px', fontSize:12}} onClick={() => setLogs([])}>
-            <Icons.Trash size={12}/> Clear
+            <Icons.Trash size={16}/> Clear
           </button>
         </div>
       </div>
 
       <div style={{
-        fontFamily:'var(--font-mono)', fontSize:11.5, lineHeight:1.6,
+        fontSize:12, lineHeight:1.6,
         background:'var(--bg)', borderTop:'1px solid var(--border-soft)',
         maxHeight:380, overflowY:'auto', padding:'8px 0'
       }}>
         {visible.length === 0 && (
           <div style={{padding:'32px 18px', color:'var(--muted)', textAlign:'center'}}>
-            {logs.length === 0 ? 'No logs yet — start Xray above.' : 'No lines match the filter.'}
+            {logs.length === 0 ? 'Xray has not written anything yet.' : 'No lines match the filter.'}
           </div>
         )}
         {visible.map((entry, i) => (
@@ -606,37 +604,37 @@ const OutProxyStatus = ({ pushToast }) => {
           background:'var(--surface-2)', border:'1px solid var(--border)', color:'var(--text-2)',
           fontFamily:'var(--font-mono)',
         }}>
-          User → [IN relay] → tunnel → [TR Xray] → <span style={{color:'var(--accent)'}}>VLESS outbound</span> → [OUT server Xray bridge] → Internet 🌍
+          User → [IN relay] → tunnel → [TR Xray] → <span style={{color:'var(--accent)'}}>VLESS outbound</span> → [OUT server Xray bridge] → Internet 
         </div>
 
         {/* Current active outbound */}
         {status?.active && (
           <div style={{
             padding:'12px 14px', borderRadius:'var(--r-md)',
-            background:'oklch(72% 0.18 140 / 0.07)',
-            border:'1px solid oklch(72% 0.18 140 / 0.35)',
+            background:'var(--accent-tint)',
+            border:'1px solid color-mix(in srgb, var(--accent) 35%, transparent)',
           }}>
             <div style={{display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:8}}>
               <div>
-                <div style={{fontSize:13, fontWeight:600, color:'oklch(60% 0.18 140)'}}>
+                <div style={{fontSize:13, fontWeight:600, color:'var(--accent)'}}>
                   Active: {status.server?.name} ({status.server?.ip})
                 </div>
-                <div style={{fontSize:11.5, color:'var(--muted)', marginTop:2, fontFamily:'var(--font-mono)'}}>
+                <div style={{fontSize:12, color:'var(--muted)', marginTop:2, fontFamily:'var(--font-mono)'}}>
                   {status.protocol?.toUpperCase()} :{status.port} · UUID: {status.uuid?.slice(0,18)}…
                 </div>
                 <div style={{
                   marginTop:6, fontSize:12, fontWeight:600,
-                  color: status.reachable ? 'oklch(60% 0.18 140)' : 'var(--danger)',
+                  color: status.reachable ? 'var(--accent)' : 'var(--danger)',
                 }}>
                   {status.message}
                 </div>
               </div>
               <div style={{display:'flex', gap:6}}>
-                <button className="btn btn-ghost" style={{fontSize:11, padding:'5px 10px'}}
+                <button className="btn btn-ghost" style={{fontSize:12, padding:'5px 10px'}}
                   onClick={check} disabled={checking}>
-                  {checking ? '⏳' : '↺'} Check
+                  {checking ? 'Checking…' : 'Check'}
                 </button>
-                <button className="btn btn-ghost" style={{fontSize:11, padding:'5px 10px', color:'var(--danger)'}}
+                <button className="btn btn-ghost" style={{fontSize:12, padding:'5px 10px', color:'var(--danger)'}}
                   onClick={deactivate}>
                   Disable
                 </button>
@@ -661,7 +659,7 @@ const OutProxyStatus = ({ pushToast }) => {
               ))}
             </select>
             {servers.length === 0 && (
-              <div style={{fontSize:11,color:'var(--warn)',marginTop:3}}>
+              <div style={{fontSize:12,color:'var(--warn)',marginTop:3}}>
                 No OUT servers — add one in the Servers tab first.
               </div>
             )}
@@ -699,7 +697,7 @@ const OutProxyStatus = ({ pushToast }) => {
             }}>
               <div style={{
                 flex:1, padding:'9px 12px', fontFamily:'var(--font-mono)',
-                fontSize:11, color:'var(--text-2)', wordBreak:'break-all', userSelect:'all',
+                fontSize:12, color:'var(--text-2)', wordBreak:'break-all', userSelect:'all',
               }}>{installCmd}</div>
               {scriptUrl && (
                 <button onClick={()=>copyText(installCmd).then(()=>pushToast('Copied!'))}
@@ -709,7 +707,7 @@ const OutProxyStatus = ({ pushToast }) => {
                     cursor:'pointer', color:'var(--text-2)', flexShrink:0,
                     display:'flex', alignItems:'center', gap:5, fontSize:12, fontWeight:500,
                   }}>
-                  <Icons.Copy size={13}/> Copy
+                  <Icons.Copy size={16}/> Copy
                 </button>
               )}
             </div>
@@ -719,7 +717,7 @@ const OutProxyStatus = ({ pushToast }) => {
           {/* Step 4 — activate */}
           <div style={{display:'flex', justifyContent:'flex-end', marginTop:4}}>
             <button className="btn btn-primary" onClick={activate} disabled={saving || !selSrv}>
-              <Icons.Power size={13}/> {saving ? 'Activating…' : 'Step 4 — Activate outbound'}
+              <Icons.Power size={16}/> {saving ? 'Activating…' : 'Step 4 — Activate outbound'}
             </button>
           </div>
         </div>
@@ -788,7 +786,7 @@ const BinaryCacheManager = ({ pushToast }) => {
           <span style={{fontSize:12, color:'var(--muted)'}}>Arch:</span>
           {['amd64','arm64'].map(a => (
             <button key={a} onClick={() => setArch(a)} style={{
-              padding:'3px 10px', borderRadius:'var(--r-sm)', fontSize:11.5, fontWeight:600,
+              padding:'3px 10px', borderRadius:'var(--r-sm)', fontSize:12, fontWeight:600,
               cursor:'pointer', border:`1px solid ${arch===a?'var(--accent)':'var(--border)'}`,
               background: arch===a?'var(--accent-tint)':'var(--surface)',
               color: arch===a?'var(--accent)':'var(--muted)',
@@ -799,8 +797,8 @@ const BinaryCacheManager = ({ pushToast }) => {
 
       <div style={{padding:'0 18px 18px', display:'flex', flexDirection:'column', gap:8}}>
         <div style={{
-          fontSize:11.5, color:'var(--muted)', padding:'8px 10px',
-          background:'oklch(72% 0.14 240 / 0.08)', border:'1px solid oklch(72% 0.14 240 / 0.2)',
+          fontSize:12, color:'var(--muted)', padding:'8px 10px',
+          background:'var(--accent-tint)', border:'1px solid var(--accent-tint)',
           borderRadius:'var(--r-md)', lineHeight:1.6,
         }}>
           Click <strong>Cache</strong> to download a binary from GitHub and store it on this server.
@@ -817,23 +815,23 @@ const BinaryCacheManager = ({ pushToast }) => {
             <div key={tool} style={{
               display:'flex', alignItems:'center', gap:10, padding:'10px 12px',
               border:'1px solid var(--border)', borderRadius:'var(--r-md)',
-              background: isCached ? 'oklch(72% 0.18 140 / 0.05)' : 'var(--surface-2)',
+              background: isCached ? 'var(--accent-tint)' : 'var(--surface-2)',
             }}>
               <div style={{flex:1}}>
                 <div style={{display:'flex', alignItems:'center', gap:8}}>
                   <span style={{fontWeight:600, fontSize:13}}>{tool}</span>
                   {isCached && (
                     <span style={{
-                      fontSize:10, fontWeight:700, padding:'1px 6px',
-                      borderRadius:'var(--r-sm)', background:'oklch(72% 0.18 140 / 0.18)',
-                      color:'oklch(60% 0.18 140)',
+                      fontSize:12, fontWeight:700, padding:'1px 6px',
+                      borderRadius:'var(--r-sm)', background:'var(--accent-tint)',
+                      color:'var(--accent)',
                     }}>CACHED</span>
                   )}
                 </div>
-                <div style={{fontSize:11, color:'var(--muted)', marginTop:1}}>{TOOL_NOTES[tool]}</div>
+                <div style={{fontSize:12, color:'var(--muted)', marginTop:1}}>{TOOL_NOTES[tool]}</div>
                 {isCached && cachedNames.map(b => (
                   <div key={b.name} style={{
-                    fontSize:10.5, fontFamily:'var(--font-mono)', color:'var(--muted)',
+                    fontSize:12, color:'var(--muted)',
                     marginTop:2, display:'flex', alignItems:'center', gap:6,
                   }}>
                     <span>{b.name}</span>
@@ -845,15 +843,15 @@ const BinaryCacheManager = ({ pushToast }) => {
                 ))}
               </div>
               <div style={{display:'flex', gap:5, flexShrink:0}}>
-                <button className="btn btn-ghost" style={{fontSize:11.5, padding:'4px 10px'}}
+                <button className="btn btn-ghost" style={{fontSize:12, padding:'4px 10px'}}
                   onClick={() => fetchTool(tool)} disabled={isLoading}>
-                  {isLoading ? '⏳ Caching…' : (isCached ? '↺ Refresh' : '⬇ Cache')}
+                  {isLoading ? 'Caching…' : (isCached ? 'Refresh' : 'Cache')}
                 </button>
                 {isCached && cachedNames.map(b => (
                   <button key={b.name} className="btn btn-ghost"
-                    style={{fontSize:11.5, padding:'4px 8px', color:'var(--danger)'}}
+                    style={{fontSize:12, padding:'4px 8px', color:'var(--danger)'}}
                     onClick={() => deleteBin(b.name)} title={`Delete ${b.name}`}>
-                    <Icons.Trash size={11}/>
+                    <Icons.Trash size={16}/>
                   </button>
                 ))}
               </div>
@@ -865,13 +863,13 @@ const BinaryCacheManager = ({ pushToast }) => {
         {binaries.filter(b => !TOOLS.some(t => b.name.startsWith(t))).map(b => (
           <div key={b.name} style={{
             display:'flex', alignItems:'center', gap:10, padding:'8px 12px',
-            border:'1px dashed var(--border)', borderRadius:'var(--r-md)',
+            border:'1px solid var(--border)', borderRadius:'var(--r-md)',
           }}>
-            <div style={{flex:1, fontFamily:'var(--font-mono)', fontSize:12}}>{b.name}
-              <span style={{marginLeft:8, fontSize:11, color:'var(--muted)'}}>{b.size_kb} KB</span>
+            <div style={{flex:1, fontSize:12}}>{b.name}
+              <span style={{marginLeft:8, fontSize:12, color:'var(--muted)'}}>{b.size_kb} KB</span>
             </div>
-            <button className="btn btn-ghost" style={{fontSize:11, color:'var(--danger)', padding:'3px 8px'}}
-              onClick={() => deleteBin(b.name)}><Icons.Trash size={11}/></button>
+            <button className="btn btn-ghost" style={{fontSize:12, color:'var(--danger)', padding:'3px 8px'}}
+              onClick={() => deleteBin(b.name)}><Icons.Trash size={16}/></button>
           </div>
         ))}
       </div>
@@ -940,8 +938,8 @@ const SubscriptionSection = ({ settings, setSettings, saveSettings, saving, push
                 {['http','https'].map(s => (
                   <button key={s} onClick={() => setSettings({...settings, sub_scheme: s})}
                     style={{
-                      flex:1, border:'none', cursor:'pointer', fontSize:11.5, fontWeight:600,
-                      background: subScheme === s ? 'var(--accent)' : 'var(--surface-2)',
+                      flex:1, border:'none', cursor:'pointer', fontSize:12, fontWeight:600,
+                      background: subScheme === s ? 'var(--fill)' : 'var(--surface-2)',
                       color: subScheme === s ? '#fff' : 'var(--text-2)',
                       transition:'background 0.15s',
                     }}>{s}</button>
@@ -965,7 +963,7 @@ const SubscriptionSection = ({ settings, setSettings, saveSettings, saving, push
           {/* Preview */}
           <div style={{
             padding: '10px 12px', borderRadius: 'var(--r-md)',
-            background: 'var(--surface-2)', border: '1px solid var(--border)', fontSize: 11.5,
+            background: 'var(--surface-2)', border: '1px solid var(--border)', fontSize:12,
           }}>
             <div style={{ color: 'var(--muted)', marginBottom: 4 }}>Preview URL</div>
             <div style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)', wordBreak: 'break-all' }}>{primaryUrl}</div>
@@ -973,7 +971,7 @@ const SubscriptionSection = ({ settings, setSettings, saveSettings, saving, push
 
           <div style={{display:'flex', justifyContent:'flex-end'}}>
             <button className="btn btn-primary" onClick={saveSettings} disabled={saving}>
-              <Icons.Check size={14}/> {saving ? 'Saving…' : 'Save'}
+              <Icons.Check size={16}/> {saving ? 'Saving…' : 'Save'}
             </button>
           </div>
         </div>
@@ -989,7 +987,7 @@ const SubscriptionSection = ({ settings, setSettings, saveSettings, saving, push
         </div>
         <div style={{padding:'0 18px 18px', display:'flex', flexDirection:'column', gap:10}}>
           {extraUrls.length === 0 && (
-            <div style={{ fontSize: 12.5, color: 'var(--muted)', padding: '8px 0' }}>
+            <div style={{ fontSize:13, color: 'var(--muted)', padding: '8px 0' }}>
               No extra sub servers. Add one below, then run the install script on that server.
             </div>
           )}
@@ -999,10 +997,10 @@ const SubscriptionSection = ({ settings, setSettings, saveSettings, saving, push
               background:'var(--surface-2)', border:'1px solid var(--border)', borderRadius:'var(--r-md)',
             }}>
               <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 12.5, fontWeight: 500 }}>{u.name}</div>
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--muted)' }}>{u.base_url}</div>
+                <div style={{ fontSize:13, fontWeight: 500 }}>{u.name}</div>
+                <div style={{ fontFamily: 'var(--font-mono)', fontSize:12, color: 'var(--muted)' }}>{u.base_url}</div>
               </div>
-              <button className="icon-btn-sm danger" onClick={() => removeExtraUrl(i)}><Icons.Trash size={12}/></button>
+              <button className="icon-btn-sm danger" onClick={() => removeExtraUrl(i)}><Icons.Trash size={16}/></button>
             </div>
           ))}
           <div className="field-row" style={{ marginTop: 4 }}>
@@ -1016,14 +1014,14 @@ const SubscriptionSection = ({ settings, setSettings, saveSettings, saving, push
             </div>
             <div className="field" style={{ maxWidth: 80, alignSelf: 'flex-end' }}>
               <button className="btn btn-primary" style={{ width: '100%' }} onClick={addExtraUrl} disabled={!newUrlBase}>
-                <Icons.Plus size={13}/> Add
+                <Icons.Plus size={16}/> Add
               </button>
             </div>
           </div>
           {extraUrls.length > 0 && (
             <div style={{display:'flex', justifyContent:'flex-end'}}>
               <button className="btn btn-primary" onClick={saveSettings} disabled={saving}>
-                <Icons.Check size={14}/> {saving ? 'Saving…' : 'Save servers'}
+                <Icons.Check size={16}/> {saving ? 'Saving…' : 'Save servers'}
               </button>
             </div>
           )}
@@ -1039,7 +1037,7 @@ const SubscriptionSection = ({ settings, setSettings, saveSettings, saving, push
           </div>
         </div>
         <div style={{padding:'0 18px 18px', display:'flex', flexDirection:'column', gap:12}}>
-          <div style={{ fontSize: 12.5, color: 'var(--text-2)', lineHeight: 1.6 }}>
+          <div style={{ fontSize:13, color: 'var(--text-2)', lineHeight: 1.6 }}>
             This script installs nginx on a remote server and configures it to proxy
             <code style={{ fontFamily: 'var(--font-mono)', margin: '0 4px' }}>/{subPath}/TOKEN</code>
             requests back to this panel. Users can then use that server's IP in their subscription URL.
@@ -1051,11 +1049,11 @@ const SubscriptionSection = ({ settings, setSettings, saveSettings, saving, push
             </div>
             <div className="field" style={{ alignSelf: 'flex-end' }}>
               <button className="btn btn-primary" onClick={() => downloadSubScript(subScriptPort)}>
-                <Icons.Download size={13}/> Download install script
+                <Icons.Download size={16}/> Download install script
               </button>
             </div>
           </div>
-          <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+          <div style={{ fontSize:12, color: 'var(--muted)' }}>
             On the relay server: <code style={{ fontFamily: 'var(--font-mono)' }}>bash bridge-sub-server.sh</code>
           </div>
         </div>
@@ -1144,17 +1142,17 @@ const XrayCoreSection = ({ pushToast }) => {
               display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap',
             }}>
               <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 3 }}>Current version</div>
+                <div style={{ fontSize:12, color: 'var(--muted)', marginBottom: 3 }}>Current version</div>
                 <div style={{ fontFamily: 'var(--font-mono)', fontSize: 13, fontWeight: 600 }}>
                   {current.version || '— binary not found —'}
                 </div>
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
+                <div style={{ fontFamily: 'var(--font-mono)', fontSize:12, color: 'var(--muted)', marginTop: 2 }}>
                   {current.binary}
                 </div>
               </div>
-              <button className="btn btn-ghost" style={{ fontSize: 11.5, padding: '5px 10px' }}
+              <button className="btn btn-ghost" style={{ fontSize:12, padding: '5px 10px' }}
                 onClick={loadCurrent}>
-                ↺ Refresh
+                Refresh
               </button>
             </div>
           )}
@@ -1206,19 +1204,19 @@ const XrayCoreSection = ({ pushToast }) => {
           {/* Install result */}
           {result && (
             <div style={{
-              padding: '10px 14px', borderRadius: 'var(--r-md)', fontSize: 12.5,
-              background: result.ok ? 'oklch(72% 0.18 140 / 0.07)' : 'oklch(68% 0.20 25 / 0.08)',
-              border: `1px solid ${result.ok ? 'oklch(72% 0.18 140 / 0.35)' : 'oklch(68% 0.20 25 / 0.3)'}`,
-              color:  result.ok ? 'oklch(55% 0.18 140)' : 'var(--danger)',
+              padding: '10px 14px', borderRadius: 'var(--r-md)', fontSize:13,
+              background: result.ok ? 'var(--accent-tint)' : 'var(--danger-tint)',
+              border: `1px solid ${result.ok ? 'color-mix(in srgb, var(--accent) 35%, transparent)' : 'color-mix(in srgb, var(--danger) 30%, transparent)'}`,
+              color:  result.ok ? 'var(--accent)' : 'var(--danger)',
               lineHeight: 1.6,
             }}>
               {result.ok ? (
                 <>
-                  ✅ <strong>{result.version}</strong> installed at <code style={{fontFamily:'var(--font-mono)'}}>{result.install_path}</code>
-                  {result.restarted && <><br/>↺ Xray restarted: {result.xray_message}</>}
+                  <strong>{result.version}</strong> installed at <code style={{fontFamily:'var(--font-mono)'}}>{result.install_path}</code>
+                  {result.restarted && <><br/>Xray restarted: {result.xray_message}</>}
                 </>
               ) : (
-                <>❌ {result.error}</>
+                <>Failed: {result.error}</>
               )}
             </div>
           )}
@@ -1229,8 +1227,8 @@ const XrayCoreSection = ({ pushToast }) => {
               onClick={install}
               disabled={installing}>
               {installing
-                ? <><span style={{marginRight:6}}>⏳</span>Installing…</>
-                : <><Icons.Download size={13}/> {isLatest ? 'Install latest' : `Install ${version}`}</>}
+                ? 'Installing…'
+                : <><Icons.Download size={16}/> {isLatest ? 'Install latest' : `Install ${version}`}</>}
             </button>
           </div>
         </div>
@@ -1244,9 +1242,9 @@ const XrayCoreSection = ({ pushToast }) => {
               <div className="section-title">Recent releases</div>
               <div className="section-sub">Last 10 Xray-core releases from GitHub</div>
             </div>
-            <button className="btn btn-ghost" style={{ fontSize: 11.5, padding: '4px 10px' }}
+            <button className="btn btn-ghost" style={{ fontSize:12, padding: '4px 10px' }}
               onClick={loadReleases} disabled={loadingRels}>
-              {loadingRels ? '⏳' : '↺'} Refresh
+              {loadingRels ? 'Loading…' : 'Refresh'}
             </button>
           </div>
           <div style={{ padding: '0 18px 18px', display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -1263,14 +1261,14 @@ const XrayCoreSection = ({ pushToast }) => {
                 }}>{r.tag}</div>
                 {r.prerelease && (
                   <span style={{
-                    fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 'var(--r-sm)',
-                    background: 'oklch(72% 0.16 80 / 0.18)', color: 'oklch(60% 0.16 80)',
+                    fontSize:12, fontWeight: 700, padding: '1px 6px', borderRadius: 'var(--r-sm)',
+                    background: 'var(--warn-tint)', color: 'var(--warn)',
                   }}>pre</span>
                 )}
                 {version === r.tag && (
-                  <span style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 600 }}>selected</span>
+                  <span style={{ fontSize:12, color: 'var(--accent)', fontWeight: 600 }}>selected</span>
                 )}
-                <button className="btn btn-ghost" style={{ fontSize: 11, padding: '3px 8px', flexShrink: 0 }}
+                <button className="btn btn-ghost" style={{ fontSize:12, padding: '3px 8px', flexShrink: 0 }}
                   onClick={e => { e.stopPropagation(); setVersion(r.tag); install(); }}>
                   Install
                 </button>
@@ -1339,11 +1337,11 @@ const TelegramBackupSection = ({ settings, setSettings, saveSettings, saving, pu
           {/* Info banner */}
           <div style={{
             display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 12px',
-            borderRadius: 'var(--r-md)', background: 'oklch(72% 0.14 240 / 0.08)',
-            border: '1px solid oklch(72% 0.14 240 / 0.25)', fontSize: 12.5,
-            color: 'oklch(72% 0.14 240)',
+            borderRadius: 'var(--r-md)', background: 'var(--accent-tint)',
+            border: '1px solid color-mix(in srgb, var(--accent) 25%, transparent)', fontSize:13,
+            color: 'var(--accent)',
           }}>
-            <Icons.Shield size={14} style={{ marginTop: 1, flexShrink: 0 }}/>
+            <Icons.Shield size={16} style={{ marginTop: 1, flexShrink: 0 }}/>
             <div>
               Create a bot via <strong>@BotFather</strong> on Telegram, then get your chat ID by messaging
               <strong> @userinfobot</strong>. The backup includes <code style={{fontFamily:'var(--font-mono)'}}>panel.db</code>,
@@ -1380,7 +1378,7 @@ const TelegramBackupSection = ({ settings, setSettings, saveSettings, saving, pu
 
           {settings.backup_last_sent && (
             <div style={{
-              fontSize: 11.5, color: 'var(--muted)', padding: '6px 10px',
+              fontSize:12, color: 'var(--muted)', padding: '6px 10px',
               background: 'var(--surface-2)', border: '1px solid var(--border)',
               borderRadius: 'var(--r-md)',
             }}>
@@ -1401,16 +1399,16 @@ const TelegramBackupSection = ({ settings, setSettings, saveSettings, saving, pu
 
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
             <button className="btn btn-ghost" onClick={testBot} disabled={testing || !configured}>
-              {testing ? '⏳ Testing…' : '🔔 Test bot'}
+              {testing ? 'Testing…' : 'Test bot'}
             </button>
             <button className="btn btn-ghost" onClick={sendNow} disabled={sending || !configured}>
-              <Icons.Download size={13}/> {sending ? 'Sending…' : 'Send to Telegram'}
+              <Icons.Download size={16}/> {sending ? 'Sending…' : 'Send to Telegram'}
             </button>
             <button className="btn btn-ghost" onClick={() => window.open('/api/backup/download', '_blank')}>
-              <Icons.Download size={13}/> Download full backup
+              <Icons.Download size={16}/> Download full backup
             </button>
             <button className="btn btn-primary" onClick={saveSettings} disabled={saving}>
-              <Icons.Check size={14}/> {saving ? 'Saving…' : 'Save settings'}
+              <Icons.Check size={16}/> {saving ? 'Saving…' : 'Save settings'}
             </button>
           </div>
         </div>
@@ -1457,18 +1455,18 @@ const SystemServiceSection = ({ pushToast }) => {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
               <label className="field-label" style={{ margin: 0 }}>Service file content</label>
               <div style={{ display: 'flex', gap: 6 }}>
-                <button className="btn btn-ghost" style={{ fontSize: 11.5, padding: '4px 10px' }}
+                <button className="btn btn-ghost" style={{ fontSize:12, padding: '4px 10px' }}
                   onClick={() => copyText(svcContent).then(() => pushToast('Service file copied!'))}>
-                  <Icons.Copy size={12}/> Copy
+                  <Icons.Copy size={16}/> Copy
                 </button>
-                <button className="btn btn-ghost" style={{ fontSize: 11.5, padding: '4px 10px' }}
+                <button className="btn btn-ghost" style={{ fontSize:12, padding: '4px 10px' }}
                   onClick={downloadService}>
-                  <Icons.Download size={12}/> Download
+                  <Icons.Download size={16}/> Download
                 </button>
               </div>
             </div>
             <pre style={{
-              fontFamily: 'var(--font-mono)', fontSize: 11.5, lineHeight: 1.6,
+              fontFamily: 'var(--font-mono)', fontSize:12, lineHeight: 1.6,
               background: 'var(--bg)', border: '1px solid var(--border)',
               borderRadius: 'var(--r-md)', padding: '12px 14px',
               overflowX: 'auto', color: 'var(--text-2)', margin: 0,
@@ -1477,7 +1475,7 @@ const SystemServiceSection = ({ pushToast }) => {
 
           {/* Install steps */}
           <div>
-            <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8 }}>Install steps</div>
+            <div style={{ fontSize:13, fontWeight: 600, marginBottom: 8 }}>Install steps</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {installSteps.map((cmd, i) => (
                 <div key={i} style={{
@@ -1487,12 +1485,12 @@ const SystemServiceSection = ({ pushToast }) => {
                 }}>
                   <div style={{
                     padding: '6px 10px', background: 'var(--surface-2)',
-                    borderRight: '1px solid var(--border)', fontSize: 10.5,
+                    borderRight: '1px solid var(--border)', fontSize:12,
                     color: 'var(--muted)', flexShrink: 0, minWidth: 24, textAlign: 'center',
                   }}>{i + 1}</div>
                   <div style={{
                     flex: 1, padding: '6px 10px', fontFamily: 'var(--font-mono)',
-                    fontSize: 11.5, color: 'var(--text-2)', userSelect: 'all',
+                    fontSize:12, color: 'var(--text-2)', userSelect: 'all',
                   }}>{cmd}</div>
                   <button onClick={() => copyText(cmd).then(() => pushToast('Copied!'))}
                     style={{
@@ -1501,7 +1499,7 @@ const SystemServiceSection = ({ pushToast }) => {
                       borderLeft: '1px solid var(--border)', cursor: 'pointer',
                       color: 'var(--muted)', display: 'flex', alignItems: 'center',
                     }}>
-                    <Icons.Copy size={11}/>
+                    <Icons.Copy size={16}/>
                   </button>
                 </div>
               ))}
@@ -1511,13 +1509,13 @@ const SystemServiceSection = ({ pushToast }) => {
           {/* Useful commands */}
           <div style={{
             padding: '10px 12px', borderRadius: 'var(--r-md)', fontSize: 12,
-            background: 'oklch(72% 0.14 240 / 0.06)', border: '1px solid oklch(72% 0.14 240 / 0.2)',
+            background: 'var(--accent-tint)', border: '1px solid var(--accent-tint)',
             color: 'var(--text-2)', lineHeight: 1.7,
           }}>
             <strong>Useful commands after setup:</strong><br/>
-            <code style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5 }}>
+            <code style={{ fontFamily: 'var(--font-mono)', fontSize:12 }}>
               journalctl -u xray-panel -f</code> — live logs<br/>
-            <code style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5 }}>
+            <code style={{ fontFamily: 'var(--font-mono)', fontSize:12 }}>
               systemctl restart xray-panel</code> — restart panel
           </div>
         </div>
@@ -1529,65 +1527,17 @@ const SystemServiceSection = ({ pushToast }) => {
 
 // --- Traffic page (real data) ---
 const TrafficPage = () => {
-  const [range, setRange] = React.useState('24h');
-  const [data, setData] = React.useState({ ts: [], down: [], up: [], users: [] });
-  const [loading, setLoading] = React.useState(true);
-
-  const load = (r) => {
-    setLoading(true);
-    fetch(`/api/traffic?range=${r}`)
-      .then(res => res.json())
-      .then(d => {
-        setData({ ts: d.ts || [], down: d.down || [], up: d.up || [], users: d.users || [] });
-        setLoading(false);
-      })
-      .catch(() => setLoading(false));
-  };
-
-  React.useEffect(() => { load(range); }, [range]);
-
-  const handleRange = (r) => { setRange(r); };
-
-  const totalDown = data.down.reduce((a, b) => a + b, 0);
-  const totalUp   = data.up.reduce((a, b) => a + b, 0);
-
+  const [data, setData] = React.useState({ down: [], up: [], users: [] });
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
   return (
-    <div className="page" data-screen-label="traffic">
-      <div className="card" style={{marginBottom:16}}>
-        <div className="section-head">
-          <div>
-            <div className="section-title">Bandwidth overview</div>
-            <div className="section-sub">
-              Aggregated traffic across all inbounds
-              {!loading && (
-                <span style={{marginLeft:10, color:'var(--text-2)'}}>
-                  · <span style={{color:'var(--accent)'}}>↓ {totalDown.toFixed(3)} GB</span>
-                  {' '}
-                  <span style={{color:'var(--info)'}}>↑ {totalUp.toFixed(3)} GB</span>
-                </span>
-              )}
-            </div>
-          </div>
-          <div className="tab-pill">
-            {['24h','7d','30d'].map(r => (
-              <button key={r} className={range === r ? 'active' : ''} onClick={() => handleRange(r)}>{r}</button>
-            ))}
-          </div>
+    <div className="page stack">
+      <TrafficCard h={300} onData={setData}/>
+      {data.down.length > 0 && (
+        <div className="stats">
+          <div className="stat lead" style={{minHeight:0}}><div className="k">Down in this range</div><div className="v">{fmtGB(sum(data.down))}</div></div>
+          <div className="stat" style={{minHeight:0}}><div className="k">Up in this range</div><div className="v">{fmtGB(sum(data.up))}</div></div>
         </div>
-        <div style={{padding:'4px 18px 18px'}}>
-          {loading ? (
-            <div style={{height:300, display:'flex', alignItems:'center', justifyContent:'center', color:'var(--muted)', fontSize:13}}>
-              Loading traffic data…
-            </div>
-          ) : data.down.length === 0 ? (
-            <div style={{height:300, display:'flex', alignItems:'center', justifyContent:'center', color:'var(--muted)', fontSize:13}}>
-              No traffic data recorded yet. Data is sampled every 30 seconds once Xray is running.
-            </div>
-          ) : (
-            <AreaChart down={data.down} up={data.up} h={300}/>
-          )}
-        </div>
-      </div>
+      )}
 
       {/* Per-user breakdown */}
       {data.users.length > 0 && (
@@ -1613,15 +1563,15 @@ const TrafficPage = () => {
                     <tr key={u.name}>
                       <td style={{color:'var(--muted)', fontSize:12, width:36}}>{i+1}</td>
                       <td style={{fontWeight:500}}>{u.name}</td>
-                      <td style={{fontFamily:'var(--font-mono)', fontSize:12}}>{u.used.toFixed(3)} GB</td>
-                      <td style={{fontFamily:'var(--font-mono)', fontSize:12, color:'var(--muted)'}}>
-                        {u.limit > 0 ? `${u.limit} GB` : '∞'}
+                      <td style={{fontSize:12}}>{fmtGB(u.used)}</td>
+                      <td style={{fontSize:12, color:'var(--muted)'}}>
+                        {u.limit > 0 ? fmtGB(u.limit) : 'Unlimited'}
                       </td>
                       <td style={{width:120}}>
                         {u.limit > 0 ? (
                           <div>
                             <div className="meter-bar"><div className={`meter-fill${pct>=100?' full':pct>=80?' high':''}`} style={{width:`${pct}%`}}/></div>
-                            <div style={{fontSize:10.5, color:'var(--muted)', fontFamily:'var(--font-mono)'}}>{Math.round(pct)}%</div>
+                            <div style={{fontSize:12, color:'var(--muted)', fontFamily:'var(--font-mono)'}}>{Math.round(pct)}%</div>
                           </div>
                         ) : <span style={{color:'var(--muted)',fontSize:12}}>Unlimited</span>}
                       </td>
@@ -1659,14 +1609,13 @@ const ResellerHistoryModal = ({ reseller, onClose }) => {
       .catch(() => setLoading(false));
   }, [reseller.id]);
 
-  const fmtGb = v => (typeof v === 'number' ? v.toFixed(3) : '0.000');
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={e => e.stopPropagation()} style={{width: 520, maxWidth:'95vw'}}>
+      <div className="modal" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()} style={{width: 520, maxWidth:'95vw'}}>
         <div className="modal-head">
           <div className="modal-title">Traffic history — {reseller.username}</div>
-          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={15}/></button>
+          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={16}/></button>
         </div>
         <div className="modal-body" style={{padding:0}}>
           {loading && (
@@ -1694,16 +1643,16 @@ const ResellerHistoryModal = ({ reseller, onClose }) => {
                     const danger = pct >= 90;
                     return (
                       <tr key={row.date}>
-                        <td style={{padding:'9px 16px', fontFamily:'var(--font-mono)', fontSize:12.5}}>{row.date}</td>
-                        <td style={{padding:'9px 16px', textAlign:'right', fontFamily:'var(--font-mono)', fontSize:12.5}}>
-                          {fmtGb(row.allocated_gb)} GB
+                        <td style={{padding:'9px 16px', fontSize:13}}>{row.date}</td>
+                        <td style={{padding:'9px 16px', textAlign:'right', fontSize:13}}>
+                          {fmtGB(row.allocated_gb || 0)}
                         </td>
-                        <td style={{padding:'9px 16px', textAlign:'right', fontFamily:'var(--font-mono)', fontSize:12.5,
+                        <td style={{padding:'9px 16px', textAlign:'right', fontSize:13,
                           color: danger ? 'var(--danger)' : 'var(--text)'}}>
-                          {fmtGb(row.used_gb)} GB
+                          {fmtGB(row.used_gb || 0)}
                         </td>
-                        <td style={{padding:'9px 16px', textAlign:'right', fontFamily:'var(--font-mono)', fontSize:12.5,
-                          color: danger ? 'var(--danger)' : pct >= 70 ? 'var(--warning, #f59e0b)' : 'var(--muted)'}}>
+                        <td style={{padding:'9px 16px', textAlign:'right', fontSize:13,
+                          color: danger ? 'var(--danger)' : pct >= 70 ? 'var(--warn)' : 'var(--muted)'}}>
                           {pct.toFixed(1)}%
                         </td>
                       </tr>
@@ -1802,13 +1751,13 @@ const ResellersPage = ({ pushToast, role }) => {
         <div className="toolbar">
           <div style={{flex:1, fontFamily:'var(--font-display)', fontWeight:600, fontSize:15}}>Resellers</div>
           <button className="btn btn-ghost" style={{fontSize:12}} onClick={() => lockAllResellers(false)}>
-            <Icons.Unlock size={13}/> Unlock all
+            <Icons.Unlock size={16}/> Unlock all
           </button>
           <button className="btn btn-ghost" style={{fontSize:12, color:'var(--danger)'}} onClick={() => lockAllResellers(true)}>
-            <Icons.Lock size={13}/> Lock all
+            <Icons.Lock size={16}/> Lock all
           </button>
           <button className="btn btn-primary" onClick={() => setShowAdd(true)}>
-            <Icons.Plus size={14}/> Add reseller
+            <Icons.Plus size={16}/> Add reseller
           </button>
         </div>
         <div style={{overflowX:'auto'}}>
@@ -1848,16 +1797,16 @@ const ResellersPage = ({ pushToast, role }) => {
                       {r.username}
                       {!r.active && (
                         <span style={{
-                          marginLeft:7, fontSize:10.5, fontWeight:600, letterSpacing:'0.04em',
+                          marginLeft:7, fontSize:12, fontWeight:600,
                           padding:'2px 6px', borderRadius:4,
                           background:'var(--danger-tint)', color:'var(--danger)',
                         }}>SUSPENDED</span>
                       )}
                       {r.locked && (
                         <span style={{
-                          marginLeft:7, fontSize:10.5, fontWeight:600, letterSpacing:'0.04em',
+                          marginLeft:7, fontSize:12, fontWeight:600,
                           padding:'2px 6px', borderRadius:4,
-                          background:'oklch(65% 0.15 50/0.15)', color:'oklch(65% 0.15 50)',
+                          background:'var(--warn-tint)', color:'var(--warn)',
                         }}>LOCKED</span>
                       )}
                     </td>
@@ -1865,44 +1814,44 @@ const ResellersPage = ({ pushToast, role }) => {
                       <td className="col-mobile-hide" style={{fontSize:12}}>
                         {r.admin_username
                           ? <span style={{
-                              padding:'2px 7px', borderRadius:5, fontSize:11.5, fontWeight:600,
-                              background:'oklch(72% 0.14 240/0.12)', color:'oklch(72% 0.14 240)',
+                              padding:'2px 7px', borderRadius:5, fontSize:12, fontWeight:600,
+                              background:'var(--accent-tint)', color:'var(--accent)',
                             }}>{r.admin_username}</span>
                           : <span style={{color:'var(--muted)'}}>—</span>
                         }
                       </td>
                     )}
-                    <td style={{fontFamily:'var(--font-mono)', fontSize:12}}>
+                    <td style={{fontSize:12}}>
                       <span style={{color: usersOverActive ? 'var(--danger)' : 'var(--text)'}}>{r.users_active}</span>
                       <span style={{color:'var(--muted)'}}>/{r.users_total}</span>
                       <span style={{color: usersOverTotal ? 'var(--danger)' : 'var(--muted)', marginLeft:4}}>of {r.user_count}</span>
                     </td>
-                    <td className="col-mobile-hide" style={{fontFamily:'var(--font-mono)', fontSize:12, minWidth:160}}>
+                    <td className="col-mobile-hide" style={{fontSize:12, minWidth:160}}>
                       {/* Used row */}
-                      <div style={{display:'flex', justifyContent:'space-between', fontSize:11, marginBottom:1}}>
+                      <div style={{display:'flex', justifyContent:'space-between', fontSize:12, marginBottom:1}}>
                         <span style={{color:'var(--muted)'}}>Used</span>
-                        <span style={{color: overUsed ? 'var(--danger)' : nearUsed ? 'var(--warning,#f59e0b)' : 'var(--text)'}}>
-                          {r.data_used_gb.toFixed(2)} / {r.used_limit_gb} GB
+                        <span style={{color: overUsed ? 'var(--danger)' : nearUsed ? 'var(--warn)' : 'var(--text)'}}>
+                          {fmtGB(r.data_used_gb)} of {fmtGB(r.used_limit_gb)}
                         </span>
                       </div>
                       <div style={{height:3, borderRadius:2, background:'var(--border)', overflow:'hidden', width:'100%', marginBottom:5}}>
                         <div style={{height:'100%', borderRadius:2, width:`${Math.min(100,uPct)}%`,
-                          background: overUsed ? 'var(--danger)' : nearUsed ? 'var(--warning,#f59e0b)' : 'var(--accent)', transition:'width 0.3s'}}/>
+                          background: overUsed ? 'var(--danger)' : nearUsed ? 'var(--warn)' : 'var(--accent)', transition:'width 0.3s'}}/>
                       </div>
                       {/* Allocated row */}
-                      <div style={{display:'flex', justifyContent:'space-between', fontSize:11, marginBottom:1}}>
+                      <div style={{display:'flex', justifyContent:'space-between', fontSize:12, marginBottom:1}}>
                         <span style={{color:'var(--muted)'}}>Allocated</span>
-                        <span style={{color: overAlloc ? 'var(--danger)' : nearAlloc ? 'var(--warning,#f59e0b)' : 'var(--text)'}}>
-                          {(r.data_allocated_gb || 0).toFixed(2)} / {r.data_limit_gb} GB
+                        <span style={{color: overAlloc ? 'var(--danger)' : nearAlloc ? 'var(--warn)' : 'var(--text)'}}>
+                          {fmtGB(r.data_allocated_gb || 0)} of {fmtGB(r.data_limit_gb)}
                         </span>
                       </div>
                       <div style={{height:3, borderRadius:2, background:'var(--border)', overflow:'hidden', width:'100%'}}>
                         <div style={{height:'100%', borderRadius:2, width:`${Math.min(100,aPct)}%`,
-                          background: overAlloc ? 'var(--danger)' : nearAlloc ? 'var(--warning,#f59e0b)' : 'oklch(72% 0.14 240)', transition:'width 0.3s'}}/>
+                          background: overAlloc ? 'var(--danger)' : nearAlloc ? 'var(--warn)' : 'var(--accent)', transition:'width 0.3s'}}/>
                       </div>
                     </td>
                     <td className="col-mobile-hide" style={{fontSize:12, color:'var(--muted)'}}>
-                      {r.default_traffic_gb} GB / {r.default_days}d
+                      {fmtGB(r.default_traffic_gb)}, {r.default_days} days
                     </td>
                     <td className="col-mobile-hide" style={{fontSize:12, color:'var(--muted)', fontFamily:'var(--font-mono)'}}>
                       {r.created_at ? r.created_at.slice(0,10) : '—'}
@@ -1916,36 +1865,36 @@ const ResellersPage = ({ pushToast, role }) => {
                                 .then(res => res.json())
                                 .then(d => { if (d.ok) window.location.reload(); else alert(d.error); });
                             }}>
-                            <Icons.Eye size={14}/>
+                            <Icons.Eye size={16}/>
                           </button>
                         )}
                         <button className="icon-btn-sm" title="Traffic history"
                           onClick={() => setHistoryTarget(r)}>
-                          <Icons.BarChart size={14}/>
+                          <Icons.BarChart size={16}/>
                         </button>
                         <button className="icon-btn-sm" title="Reset used traffic"
                           disabled={isBusy} onClick={() => resetTraffic(r)}>
-                          <Icons.Refresh size={14}/>
+                          <Icons.Refresh size={16}/>
                         </button>
                         <button
                           className={`icon-btn-sm${r.active ? ' danger' : ''}`}
                           title={r.active ? 'Suspend reseller' : 'Activate reseller'}
                           disabled={isBusy} onClick={() => toggleReseller(r)}>
-                          {r.active ? <Icons.Lock size={14}/> : <Icons.Power size={14}/>}
+                          <Icons.Power size={16}/>
                         </button>
                         <button
                           className={`icon-btn-sm${r.locked ? ' active' : ''}`}
                           title={r.locked ? 'Unlock: allow creating/editing users' : 'Lock: prevent creating/editing users'}
                           disabled={isBusy} onClick={() => lockReseller(r)}
-                          style={r.locked ? {color:'oklch(65% 0.15 50)', borderColor:'oklch(65% 0.15 50/0.4)'} : {}}>
-                          {r.locked ? <Icons.Unlock size={14}/> : <Icons.Lock size={14}/>}
+                          style={r.locked ? {color:'var(--warn)', borderColor:'color-mix(in srgb, var(--warn) 40%, transparent)'} : {}}>
+                          {r.locked ? <Icons.Unlock size={16}/> : <Icons.Lock size={16}/>}
                         </button>
                         <button className="icon-btn-sm" title="Edit" onClick={() => setEditTarget(r)}>
-                          <Icons.Edit size={14}/>
+                          <Icons.Edit size={16}/>
                         </button>
                         <button className="icon-btn-sm danger" title="Delete"
                           onClick={() => deleteReseller(r.id, r.username)}>
-                          <Icons.Trash size={14}/>
+                          <Icons.Trash size={16}/>
                         </button>
                       </div>
                     </td>
@@ -2023,13 +1972,13 @@ const ResellerModal = ({ reseller, onClose, onSave }) => {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={e => e.stopPropagation()} style={{width:440}}>
+      <div className="modal" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()} style={{width:440}}>
         <div className="modal-head">
           <div className="modal-title">{isEdit ? 'Edit reseller' : 'Add reseller'}</div>
-          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={15}/></button>
+          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={16}/></button>
         </div>
         <div className="modal-body">
-          {err && <div style={{background:'var(--danger-tint)', color:'var(--danger)', borderRadius:'var(--r-md)', padding:'8px 12px', fontSize:12.5}}>{err}</div>}
+          {err && <div style={{background:'var(--danger-tint)', color:'var(--danger)', borderRadius:'var(--r-md)', padding:'8px 12px', fontSize:13}}>{err}</div>}
           <div className="field">
             <label className="field-label">Username</label>
             <input className="input" value={form.username} onChange={e => set('username', e.target.value)} disabled={isEdit} placeholder="reseller1"/>
@@ -2073,7 +2022,7 @@ const ResellerModal = ({ reseller, onClose, onSave }) => {
           <div className="field">
             <label className="field-label">Allowed inbounds</label>
             {inbounds.length === 0
-              ? <div style={{fontSize:12.5,color:'var(--muted)',padding:'8px 0'}}>No inbounds configured yet.</div>
+              ? <div style={{fontSize:13,color:'var(--muted)',padding:'8px 0'}}>No inbounds configured yet.</div>
               : <InboundPicker inboundList={inbounds} selectedIds={form.allowed_inbound_ids} onChange={ids => set('allowed_inbound_ids', ids)}/>
             }
             <div className="field-hint">Leave all unselected to allow every inbound. Selected = restricted to those only.</div>
@@ -2082,7 +2031,7 @@ const ResellerModal = ({ reseller, onClose, onSave }) => {
         <div className="modal-foot">
           <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
           <button className="btn btn-primary" onClick={save} disabled={saving}>
-            <Icons.Check size={14}/> {saving ? 'Saving…' : isEdit ? 'Save changes' : 'Create reseller'}
+            <Icons.Check size={16}/> {saving ? 'Saving…' : isEdit ? 'Save changes' : 'Create reseller'}
           </button>
         </div>
       </div>
@@ -2155,22 +2104,22 @@ const ConsoleSection = ({ pushToast }) => {
           <div className="section-sub">Run shell commands on the VPS · admin only · ↑↓ history</div>
         </div>
         {history.length > 0 && (
-          <button className="btn btn-ghost" style={{fontSize:11.5, padding:'4px 10px'}}
+          <button className="btn btn-ghost" style={{fontSize:12, padding:'4px 10px'}}
             onClick={() => { setHistory([]); }}>
-            <Icons.Trash size={12}/> Clear
+            <Icons.Trash size={16}/> Clear
           </button>
         )}
       </div>
 
       {/* Output */}
       <div ref={outputRef} style={{
-        fontFamily:'var(--font-mono)', fontSize:12, lineHeight:1.65,
+        fontSize:12, lineHeight:1.65,
         background:'var(--bg)', borderTop:'1px solid var(--border-soft)',
         minHeight:200, maxHeight:460, overflowY:'auto', padding:'10px 18px',
       }}>
         {history.length === 0 && (
-          <div style={{color:'var(--muted)', padding:'24px 0', textAlign:'center', fontSize:12.5}}>
-            Type a command below and press <kbd style={{fontFamily:'var(--font-mono)', fontSize:11, padding:'1px 5px', borderRadius:4, border:'1px solid var(--border)'}}>Enter</kbd>
+          <div style={{color:'var(--muted)', padding:'24px 0', textAlign:'center', fontSize:13}}>
+            Type a command below and press <kbd style={{fontSize:12, padding:'1px 5px', borderRadius:4, border:'1px solid var(--border)'}}>Enter</kbd>
           </div>
         )}
         {history.map((entry, i) => (
@@ -2178,7 +2127,7 @@ const ConsoleSection = ({ pushToast }) => {
             <div style={{color:'var(--accent)', marginBottom:2}}>
               <span style={{color:'var(--muted)', userSelect:'none'}}>$ </span>
               <span style={{userSelect:'all'}}>{entry.cmd}</span>
-              <span style={{color:'var(--muted)', fontSize:10, marginLeft:10}}>{entry.ts}</span>
+              <span style={{color:'var(--muted)', fontSize:12, marginLeft:10}}>{entry.ts}</span>
             </div>
             {entry.stdout && (
               <pre style={{margin:0, color:'var(--text)', whiteSpace:'pre-wrap', wordBreak:'break-all'}}>{entry.stdout}</pre>
@@ -2190,7 +2139,7 @@ const ConsoleSection = ({ pushToast }) => {
               <div style={{color:'var(--danger)'}}>{entry.error}</div>
             )}
             {!entry.ok && entry.returncode !== undefined && entry.returncode !== 0 && (
-              <div style={{color:'var(--warn)', fontSize:10.5, marginTop:2}}>exit {entry.returncode}</div>
+              <div style={{color:'var(--warn)', fontSize:12, marginTop:2}}>exit {entry.returncode}</div>
             )}
           </div>
         ))}
@@ -2199,7 +2148,7 @@ const ConsoleSection = ({ pushToast }) => {
       {/* Input bar */}
       <div style={{display:'flex', gap:0, borderTop:'1px solid var(--border)', background:'var(--surface-2)'}}>
         <span style={{
-          padding:'10px 12px', fontFamily:'var(--font-mono)', fontSize:13,
+          padding:'10px 12px', fontSize:13,
           color:'var(--accent)', userSelect:'none', flexShrink:0, alignSelf:'center',
         }}>$</span>
         <input
@@ -2207,7 +2156,7 @@ const ConsoleSection = ({ pushToast }) => {
           className="input"
           style={{
             flex:1, border:'none', borderRadius:0, background:'transparent',
-            fontFamily:'var(--font-mono)', fontSize:12.5, outline:'none', boxShadow:'none',
+            fontSize:13, outline:'none', boxShadow:'none',
           }}
           value={cmd}
           onChange={e => setCmd(e.target.value)}
@@ -2221,7 +2170,7 @@ const ConsoleSection = ({ pushToast }) => {
           onClick={run}
           disabled={running || !cmd.trim()}
         >
-          {running ? '⏳' : 'Run'}
+          {running ? 'Running…' : 'Run'}
         </button>
       </div>
     </div>
@@ -2278,13 +2227,13 @@ const AdminsPage = ({ pushToast }) => {
         <div className="toolbar">
           <div style={{flex:1, fontFamily:'var(--font-display)', fontWeight:600, fontSize:15}}>Admins</div>
           <button className="btn btn-ghost" style={{fontSize:12}} onClick={() => lockAllAdmins(false)}>
-            <Icons.Unlock size={13}/> Unlock all
+            <Icons.Unlock size={16}/> Unlock all
           </button>
           <button className="btn btn-ghost" style={{fontSize:12, color:'var(--danger)'}} onClick={() => lockAllAdmins(true)}>
-            <Icons.Lock size={13}/> Lock all
+            <Icons.Lock size={16}/> Lock all
           </button>
           <button className="btn btn-primary" onClick={() => setShowAdd(true)}>
-            <Icons.Plus size={14}/> Add admin
+            <Icons.Plus size={16}/> Add admin
           </button>
         </div>
         <div style={{overflowX:'auto'}}>
@@ -2315,25 +2264,25 @@ const AdminsPage = ({ pushToast }) => {
                     {a.username}
                     {a.locked && (
                       <span style={{
-                        marginLeft:7, fontSize:10.5, fontWeight:600, letterSpacing:'0.04em',
+                        marginLeft:7, fontSize:12, fontWeight:600,
                         padding:'2px 6px', borderRadius:4,
-                        background:'oklch(65% 0.15 50/0.15)', color:'oklch(65% 0.15 50)',
+                        background:'var(--warn-tint)', color:'var(--warn)',
                       }}>LOCKED</span>
                     )}
                   </td>
-                  <td style={{fontFamily:'var(--font-mono)', fontSize:12}}>
+                  <td style={{fontSize:12}}>
                     {a.resellers_total}
                     <span style={{color:'var(--muted)', marginLeft:4}}>of {a.reseller_count}</span>
                   </td>
-                  <td className="col-mobile-hide" style={{fontFamily:'var(--font-mono)', fontSize:12}}>{a.reseller_count}</td>
-                  <td className="col-mobile-hide" style={{fontFamily:'var(--font-mono)', fontSize:12}}>{a.data_limit_gb} GB</td>
-                  <td className="col-mobile-hide" style={{fontFamily:'var(--font-mono)', fontSize:12}}>
+                  <td className="col-mobile-hide" style={{fontSize:12}}>{a.reseller_count}</td>
+                  <td className="col-mobile-hide" style={{fontSize:12}}>{fmtGB(a.data_limit_gb)}</td>
+                  <td className="col-mobile-hide" style={{fontSize:12}}>
                     <span style={{color: a.data_used_gb >= a.data_limit_gb * 0.9 ? 'var(--danger)' : 'var(--text)'}}>
-                      {(a.data_used_gb||0).toFixed(3)} GB
+                      {fmtGB(a.data_used_gb || 0)}
                     </span>
                   </td>
-                  <td className="col-mobile-hide" style={{fontFamily:'var(--font-mono)', fontSize:12}}>{a.user_count}</td>
-                  <td className="col-mobile-hide" style={{fontFamily:'var(--font-mono)', fontSize:12}}>{a.users_total}</td>
+                  <td className="col-mobile-hide" style={{fontSize:12}}>{a.user_count}</td>
+                  <td className="col-mobile-hide" style={{fontSize:12}}>{a.users_total}</td>
                   <td className="col-mobile-hide" style={{fontSize:12, color:'var(--muted)', fontFamily:'var(--font-mono)'}}>
                     {a.created_at ? a.created_at.slice(0,10) : '—'}
                   </td>
@@ -2345,17 +2294,17 @@ const AdminsPage = ({ pushToast }) => {
                             .then(res => res.json())
                             .then(d => { if (d.ok) window.location.reload(); else alert(d.error); });
                         }}>
-                        <Icons.Eye size={14}/>
+                        <Icons.Eye size={16}/>
                       </button>
                       <button
                         className="icon-btn-sm"
                         title={a.locked ? 'Unlock: allow creating/editing users' : 'Lock: prevent creating/editing users'}
                         disabled={!!busyAdmin[a.id]} onClick={() => lockAdmin(a)}
-                        style={a.locked ? {color:'oklch(65% 0.15 50)', borderColor:'oklch(65% 0.15 50/0.4)'} : {}}>
-                        {a.locked ? <Icons.Unlock size={14}/> : <Icons.Lock size={14}/>}
+                        style={a.locked ? {color:'var(--warn)', borderColor:'color-mix(in srgb, var(--warn) 40%, transparent)'} : {}}>
+                        {a.locked ? <Icons.Unlock size={16}/> : <Icons.Lock size={16}/>}
                       </button>
-                      <button className="icon-btn-sm" title="Edit" onClick={() => setEditTarget(a)}><Icons.Edit size={14}/></button>
-                      <button className="icon-btn-sm danger" title="Delete" onClick={() => deleteAdmin(a.id, a.username)}><Icons.Trash size={14}/></button>
+                      <button className="icon-btn-sm" title="Edit" onClick={() => setEditTarget(a)}><Icons.Edit size={16}/></button>
+                      <button className="icon-btn-sm danger" title="Delete" onClick={() => deleteAdmin(a.id, a.username)}><Icons.Trash size={16}/></button>
                     </div>
                   </td>
                 </tr>
@@ -2415,13 +2364,13 @@ const AdminModal = ({ admin, onClose, onSave }) => {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={e => e.stopPropagation()} style={{width:420}}>
+      <div className="modal" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()} style={{width:420}}>
         <div className="modal-head">
           <div className="modal-title">{isEdit ? 'Edit admin' : 'Add admin'}</div>
-          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={15}/></button>
+          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={16}/></button>
         </div>
         <div className="modal-body">
-          {err && <div style={{background:'var(--danger-tint)', color:'var(--danger)', borderRadius:'var(--r-md)', padding:'8px 12px', fontSize:12.5}}>{err}</div>}
+          {err && <div style={{background:'var(--danger-tint)', color:'var(--danger)', borderRadius:'var(--r-md)', padding:'8px 12px', fontSize:13}}>{err}</div>}
           <div className="field">
             <label className="field-label">Username</label>
             <input className="input" value={form.username} onChange={e => set('username', e.target.value)} disabled={isEdit} placeholder="admin1"/>
@@ -2449,7 +2398,7 @@ const AdminModal = ({ admin, onClose, onSave }) => {
         <div className="modal-foot">
           <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
           <button className="btn btn-primary" onClick={save} disabled={saving}>
-            <Icons.Check size={14}/> {saving ? 'Saving…' : isEdit ? 'Save changes' : 'Create admin'}
+            <Icons.Check size={16}/> {saving ? 'Saving…' : isEdit ? 'Save changes' : 'Create admin'}
           </button>
         </div>
       </div>
@@ -2489,7 +2438,7 @@ const SpeedLimiterSection = ({ settings, setSettings, saveSettings, saving, push
     <div className="card">
       <div className="section-head">
         <div>
-          <div className="section-title"><Icons.Zap size={14} style={{marginRight:6, verticalAlign:'middle'}}/>Speed limiting</div>
+          <div className="section-title"><Icons.Zap size={16} style={{marginRight:6, verticalAlign:'middle'}}/>Speed limiting</div>
           <div className="section-sub">Per-user bandwidth caps enforced via Linux tc/HTB on the server's network interface</div>
         </div>
         {tcStatus === null
@@ -2501,7 +2450,7 @@ const SpeedLimiterSection = ({ settings, setSettings, saveSettings, saving, push
       <div style={{padding:'0 18px 18px', display:'flex', flexDirection:'column', gap:12}}>
         {tcStatus && !available && (
           <div style={{
-            padding:'8px 12px', borderRadius:'var(--r-md)', fontSize:12.5,
+            padding:'8px 12px', borderRadius:'var(--r-md)', fontSize:13,
             background:'var(--danger-tint)', color:'var(--danger)',
           }}>
             Speed limits are stored but not enforced — <strong>tc</strong> requires the panel to run as <strong>root</strong> on Linux.
@@ -2525,15 +2474,15 @@ const SpeedLimiterSection = ({ settings, setSettings, saveSettings, saving, push
           <div style={{
             padding:'10px 14px', borderRadius:'var(--r-md)',
             background:'var(--surface-2)', border:'1px solid var(--border)',
-            fontSize:12.5,
+            fontSize:13,
           }}>
             <div style={{fontWeight:600, marginBottom:6, display:'flex', alignItems:'center', gap:12, flexWrap:'wrap'}}>
               <span>Active rules: <span style={{color:'var(--accent)'}}>{tcStatus.rule_count}</span></span>
-              <span style={{color:'var(--muted)', fontWeight:400, fontSize:11.5}}>
+              <span style={{color:'var(--muted)', fontWeight:400, fontSize:12}}>
                 updates every 30 s · daily wipe at 23:59
               </span>
               {tcStatus.last_reset_date && (
-                <span style={{color:'var(--muted)', fontWeight:400, fontSize:11.5}}>
+                <span style={{color:'var(--muted)', fontWeight:400, fontSize:12}}>
                   · last reset: <span style={{fontFamily:'var(--font-mono)'}}>{tcStatus.last_reset_date}</span>
                 </span>
               )}
@@ -2542,11 +2491,11 @@ const SpeedLimiterSection = ({ settings, setSettings, saveSettings, saving, push
               <div style={{display:'flex', flexWrap:'wrap', gap:6}}>
                 {tcStatus.rules.map(r => (
                   <span key={r.ip} style={{
-                    fontFamily:'var(--font-mono)', fontSize:11,
+                    fontSize:12,
                     padding:'2px 8px', borderRadius:4,
-                    background:'oklch(72% 0.17 270/0.13)', color:'oklch(62% 0.2 270)',
+                    background:'var(--accent-tint)', color:'var(--accent)',
                   }}>
-                    <Icons.Zap size={9} style={{marginRight:3, verticalAlign:'middle'}}/>
+                    <Icons.Zap size={16} style={{marginRight:3, verticalAlign:'middle'}}/>
                     {r.ip} → {r.speed_kbps >= 1000 ? `${(r.speed_kbps/1000).toFixed(r.speed_kbps%1000===0?0:1)} Mbps` : `${r.speed_kbps} kbps`}
                   </span>
                 ))}
@@ -2559,15 +2508,15 @@ const SpeedLimiterSection = ({ settings, setSettings, saveSettings, saving, push
 
         <div style={{display:'flex', gap:8, flexWrap:'wrap'}}>
           <button className="btn btn-primary" onClick={saveSettings} disabled={saving}>
-            <Icons.Check size={14}/> {saving ? 'Saving…' : 'Save interface'}
+            <Icons.Check size={16}/> {saving ? 'Saving…' : 'Save interface'}
           </button>
           {available && (
             <button className="btn btn-ghost" onClick={forceApply} disabled={applying}>
-              <Icons.Refresh size={13}/> {applying ? 'Applying…' : 'Force apply now'}
+              <Icons.Refresh size={16}/> {applying ? 'Applying…' : 'Force apply now'}
             </button>
           )}
           <button className="btn btn-ghost" onClick={loadTcStatus}>
-            <Icons.Refresh size={13}/> Refresh status
+            <Icons.Refresh size={16}/> Refresh status
           </button>
         </div>
       </div>
@@ -2629,6 +2578,8 @@ const ClientAppsSection = ({ settings, setSettings, saveSettings, saving, pushTo
             Apps check on sign-in and from <b>Settings → Updates</b>. Leave a version
             blank to tell that platform there is nothing to update to. Versions compare
             numerically, so <code>1.10.0</code> is newer than <code>1.9.0</code>.
+            The SHA-256 is checked before an update is installed; without it the
+            Windows app only offers the download link.
           </div>
 
           {CLIENT_PLATFORMS.map(p => (
@@ -2644,6 +2595,12 @@ const ClientAppsSection = ({ settings, setSettings, saveSettings, saving, pushTo
                 <input className="input mono" placeholder={`https://example.com/${p.hint}`}
                   value={settings[`client_${p.key}_url`] || ''}
                   onChange={e => set(`client_${p.key}_url`, e.target.value.trim())}/>
+              </div>
+              <div className="field">
+                <label className="field-label">{p.label} SHA-256</label>
+                <input className="input mono" placeholder="64 hex characters"
+                  value={settings[`client_${p.key}_sha256`] || ''}
+                  onChange={e => set(`client_${p.key}_sha256`, e.target.value.trim().toLowerCase())}/>
               </div>
             </div>
           ))}
@@ -2663,7 +2620,7 @@ const ClientAppsSection = ({ settings, setSettings, saveSettings, saving, pushTo
           }}>
             <div>
               <div style={{fontSize:13, fontWeight:500}}>Mark as required update</div>
-              <div style={{fontSize:11.5, color:'var(--muted)', marginTop:2}}>
+              <div style={{fontSize:12, color:'var(--muted)', marginTop:2}}>
                 The app tells users they should update before continuing
               </div>
             </div>
@@ -2678,7 +2635,7 @@ const ClientAppsSection = ({ settings, setSettings, saveSettings, saving, pushTo
           }}>
             <div>
               <div style={{fontSize:13, fontWeight:500}}>Enforce the device limit on the tunnel</div>
-              <div style={{fontSize:11.5, color:'var(--muted)', marginTop:2}}>
+              <div style={{fontSize:12, color:'var(--muted)', marginTop:2}}>
                 Blocks traffic from any address past a user's device limit, not
                 just extra sign-ins. Applying it restarts Xray, at most once
                 every 90 seconds.
@@ -2690,7 +2647,7 @@ const ClientAppsSection = ({ settings, setSettings, saveSettings, saving, pushTo
 
           <div style={{display:'flex', gap:8}}>
             <button className="btn btn-primary" onClick={saveSettings} disabled={saving}>
-              <Icons.Check size={14}/> {saving ? 'Saving…' : 'Save release info'}
+              <Icons.Check size={16}/> {saving ? 'Saving…' : 'Save release info'}
             </button>
             {CLIENT_PLATFORMS.some(p => settings[`client_${p.key}_version`]) && (
               <a className="btn btn-ghost"
@@ -2713,13 +2670,13 @@ const ClientAppsSection = ({ settings, setSettings, saveSettings, saving, pushTo
             </div>
           </div>
           <button className="btn btn-ghost" onClick={runRealityCheck} disabled={checking}>
-            <Icons.Refresh size={14}/> {checking ? 'Checking…' : 'Re-check'}
+            <Icons.Refresh size={16}/> {checking ? 'Checking…' : 'Re-check'}
           </button>
         </div>
 
         <div style={{padding:'0 18px 18px'}}>
           {!realityCheck && (
-            <div style={{fontSize:12.5, color:'var(--muted)'}}>Checking…</div>
+            <div style={{fontSize:13, color:'var(--muted)'}}>Checking…</div>
           )}
 
           {realityCheck && realityCheck.ok && (
@@ -2729,7 +2686,7 @@ const ClientAppsSection = ({ settings, setSettings, saveSettings, saving, pushTo
               background:'var(--accent-tint)', border:'1px solid var(--accent)',
               color:'var(--accent)', fontSize:13,
             }}>
-              <Icons.Check size={15}/>
+              <Icons.Check size={16}/>
               Every REALITY inbound uses a dest that works with current clients.
             </div>
           )}
@@ -2739,7 +2696,7 @@ const ClientAppsSection = ({ settings, setSettings, saveSettings, saving, pushTo
               <div style={{
                 padding:'11px 13px', borderRadius:'var(--r-md)',
                 background:'var(--danger-tint)', border:'1px solid var(--danger)',
-                color:'var(--danger)', fontSize:12.5, lineHeight:1.6,
+                color:'var(--danger)', fontSize:13, lineHeight:1.6,
               }}>
                 <b>{realityCheck.problems.length} inbound(s) will connect but carry no traffic.</b><br/>
                 REALITY relays the client handshake to <code>dest</code> and has a fixed
@@ -2754,12 +2711,12 @@ const ClientAppsSection = ({ settings, setSettings, saveSettings, saving, pushTo
                   padding:'10px 12px', background:'var(--surface-2)',
                   border:'1px solid var(--border)', borderRadius:'var(--r-md)',
                 }}>
-                  <Icons.Inbound size={15} style={{color:'var(--danger)'}}/>
+                  <Icons.Inbound size={16} style={{color:'var(--danger)'}}/>
                   <div style={{flex:1, minWidth:0}}>
                     <div style={{fontSize:13, fontWeight:500}}>
                       {p.tag} <span style={{color:'var(--muted)', fontWeight:400}}>:{p.port}</span>
                     </div>
-                    <div className="mono" style={{fontSize:11.5, color:'var(--danger)', marginTop:2}}>
+                    <div className="mono" style={{fontSize:12, color:'var(--danger)', marginTop:2}}>
                       dest = {p.dest}
                     </div>
                   </div>
@@ -2771,7 +2728,7 @@ const ClientAppsSection = ({ settings, setSettings, saveSettings, saving, pushTo
                 {(realityCheck.suggested_dests || []).map((d, i) => (
                   <React.Fragment key={d}>
                     {i > 0 && ', '}
-                    <code style={{fontSize:11}}>{d}</code>
+                    <code style={{fontSize:12}}>{d}</code>
                   </React.Fragment>
                 ))}
               </div>

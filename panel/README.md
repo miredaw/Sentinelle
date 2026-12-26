@@ -8,7 +8,7 @@ It generates the Xray configuration from what you set up in the UI, restarts the
 core when anything changes, and meters traffic per user.
 
 ```
-Flask + SQLAlchemy  ·  SQLite  ·  React (no build step)  ·  102 HTTP routes
+Flask + SQLAlchemy  ·  SQLite  ·  React (one small build script)  ·  107 HTTP routes
 ```
 
 ---
@@ -71,11 +71,12 @@ First start creates `instance/panel.db`, writes a session key to `.secret_key`,
 downloads Xray, and prints:
 
 ```
-  Default credentials → admin / admin123
+  First login → admin / <a random password, shown only this once>
   Panel → http://0.0.0.0:5000
 ```
 
-**Change that password before you expose the port.** Settings → Admins.
+Keep that password, or set `ADMIN_PASSWORD` before the first start to choose your
+own. It can be changed later in Settings → Admins.
 
 ### Run it as a service
 
@@ -125,7 +126,7 @@ appears to be on 127.0.0.1.
 
 ## First run
 
-1. **Change the admin password.** Settings → Admins.
+1. **Set an admin password you will remember.** Settings → Admins.
 2. **Set the server address.** Settings → the public IP or hostname users will
    connect to. It goes into every generated config, so getting it wrong means
    nothing connects.
@@ -148,6 +149,7 @@ Environment variables:
 |---|---|---|
 | `PORT` | `5000` | HTTP port |
 | `XRAY_BINARY` | `./bin/xray-linux-amd64` | path to the Xray executable |
+| `ADMIN_PASSWORD` | random | password of the first `admin`, used only when the database is created |
 
 Everything else lives in Settings and is stored in the database — server
 address, subscription domain and path, backup schedule, branding.
@@ -160,20 +162,22 @@ address, subscription domain and path, backup schedule, branding.
 app.py              everything: models, routes, Xray config generation, tunnels
 requirements.txt
 xray-panel.service
-static/*.jsx        React, compiled in the browser by Babel standalone
-static/style.css
+geoip_local.py      which country an address is in, read from Xray's own geoip.dat
+static/*.jsx        the React source
+static/panel.bundle.js  what browsers load, built from the .jsx files
+static/panel.css
+static/vendor/      React and the fonts, served from the panel itself
+tools/build_ui.js   builds the bundle
 templates/*.html    Jinja shells; app.html loads the React bundle
 tests/
 ```
 
-There is no frontend build step. The `.jsx` files are served as
-`type="text/babel"` and compiled client-side, so editing one and reloading is
-the whole workflow. React and Babel come from unpkg, which means **the panel UI
-needs internet on the browser side** — worth knowing if you administer it from a
-restricted network.
+After changing a `.jsx` file, run `node tools/build_ui.js` and reload. It needs
+Node and nothing else; Babel is in `tools/`. React and the fonts are served by the
+panel, so **the interface works on a network that blocks CDNs**.
 
-`app.py` is one large module on purpose: it is deployed by copying a single file
-to a server, and keeping it self-contained is what makes that safe.
+`app.py` is one large module on purpose: apart from `geoip_local.py` and the
+interface, there is nothing else to deploy.
 
 ---
 
@@ -194,7 +198,7 @@ also means a leaked backup is a leak of every account.
 
 ## Security
 
-- Change the default password before exposing the port.
+- The first password is random and printed once; there is no default to change.
 - Terminate TLS in front of it.
 - The database is a secret. So are its backups.
 - `.secret_key` signs Flask sessions. It is generated on first run and is

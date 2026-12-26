@@ -21,18 +21,10 @@ const BHP_TUNING_PROFILES = ['balanced','fast','latency','resource'];
 const FRP_PROTOCOLS  = ['tcp','kcp','ws','wss'];
 const RH_TRANSPORTS  = ['tcp','tls','noise'];
 
-const METHOD_COLOR = {
-  haproxy:          'oklch(70% 0.16 30)',  xray:             'oklch(72% 0.14 240)',
-  gost:             'oklch(72% 0.16 175)', backhaul:         'oklch(70% 0.18 300)',
-  backhaul_premium: 'oklch(72% 0.20 315)', socat:            'oklch(72% 0.14 60)',
-  iptables:         'oklch(70% 0.14 200)', nginx:            'oklch(74% 0.13 130)',
-  frp:              'oklch(72% 0.16 80)',  rathole:          'oklch(70% 0.16 20)',
-  chisel:           'oklch(72% 0.14 280)',
-};
+// Tunnel methods share one colour; the name tells them apart.
+const METHOD_COLOR = {};
 
-const SERVER_TYPE_COLORS = {
-  in: 'oklch(70% 0.18 300)', out: 'oklch(72% 0.14 175)', both: 'oklch(70% 0.18 30)',
-};
+const SERVER_TYPE_COLORS = { in:'var(--info)', out:'var(--accent)', both:'var(--warn)' };
 
 // ── ServersPage ───────────────────────────────────────────────────────────────
 const ServersPage = ({ pushToast }) => {
@@ -71,7 +63,21 @@ const ServersPage = ({ pushToast }) => {
   const deleteServer = (id) => {
     if (!confirm('Remove this server?')) return;
     fetch(`/api/servers/${id}`, { method: 'DELETE' })
-      .then(() => { load(); pushToast('Server removed'); });
+      .then(r => r.json().catch(() => ({})).then(d => pushToast(r.ok ? 'Server removed' : d.error || 'The server was not removed')))
+      .then(load);
+  };
+
+  const [pinging, setPinging] = React.useState(null);
+  const pingServer = (s) => {
+    setPinging(s.id);
+    fetch(`/api/servers/${s.id}/ping`, { method: 'POST' })
+      .then(r => r.json())
+      .then(d => {
+        pushToast(d.error || `${s.name}: ${d.ms} ms`);
+        if (!d.error) setServers(list => list.map(x => x.id === s.id ? { ...x, ping: Math.round(d.ms) } : x));
+      })
+      .catch(() => pushToast('Ping failed'))
+      .finally(() => setPinging(null));
   };
 
   const deleteTunnel = (id) => {
@@ -93,36 +99,14 @@ const ServersPage = ({ pushToast }) => {
 
   return (
     <div className="page" data-screen-label="servers">
-      {/* header */}
-      <div className="section-head" style={{ marginBottom: 14 }}>
-        <div>
-          <div className="section-title">Servers &amp; Tunnels</div>
-          <div className="section-sub">{servers.length} servers · {tunnels.length} tunnels</div>
+      <div className="srv-tab-bar" style={{alignItems:'center'}}>
+        <div className="chips" role="group" aria-label="View" style={{flex:1}}>
+          {[['tunnels','Tunnels'],['servers','Servers'],['guide','How it works']].map(([k, label]) => (
+            <button key={k} className={tab === k ? 'active' : ''} aria-pressed={tab === k} onClick={() => setTab(k)}>{label}</button>
+          ))}
         </div>
-        <div className="srv-header-actions">
-          {tab === 'servers' && (
-            <button className="btn btn-primary" onClick={() => setShowAdd(true)}>
-              <Icons.Plus size={14}/> Add server
-            </button>
-          )}
-          {tab === 'tunnels' && (
-            <button className="btn btn-primary" onClick={() => setShowAddTunnel(true)}>
-              <Icons.Plus size={14}/> Add tunnel
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* tab bar */}
-      <div className="srv-tab-bar">
-        {[['tunnels','Tunnels'],['servers','Servers'],['guide','How it works']].map(([k, label]) => (
-          <button key={k} onClick={() => setTab(k)} style={{
-            padding: '6px 16px', borderRadius: 'var(--r-md)', fontSize: 13, fontWeight: 500,
-            cursor: 'pointer', border: '1px solid var(--border)',
-            background: tab === k ? 'var(--accent)' : 'var(--surface-2)',
-            color: tab === k ? '#fff' : 'var(--text-2)', transition: 'all 0.12s',
-          }}>{label}</button>
-        ))}
+        {tab === 'servers' && <button className="btn btn-lg btn-primary" onClick={() => setShowAdd(true)}><Icons.Plus size={18}/>Add server</button>}
+        {tab === 'tunnels' && <button className="btn btn-lg btn-primary" onClick={() => setShowAddTunnel(true)}><Icons.Plus size={18}/>Add tunnel</button>}
       </div>
 
       {loading && (
@@ -139,14 +123,14 @@ const ServersPage = ({ pushToast }) => {
             <div className="card" style={{ padding: 40, textAlign: 'center', color: 'var(--muted)' }}>
               <Icons.Network size={32} style={{ marginBottom: 12, opacity: 0.4 }}/>
               <div style={{ fontWeight: 500, fontSize: 14 }}>No tunnels yet</div>
-              <div style={{ fontSize: 12.5, marginTop: 6, maxWidth: 480, margin: '8px auto 0' }}>
+              <div style={{ fontSize:13, marginTop: 6, maxWidth: 480, margin: '8px auto 0' }}>
                 A tunnel forwards connections from an IN server (entry point) to this panel server (where Xray runs).
                 Once created, you get a one-line install command to paste on each server.
               </div>
               <div style={{ marginTop: 14, display: 'flex', gap: 8, justifyContent: 'center' }}>
-                <button className="btn btn-ghost" onClick={() => setTab('guide')}>📖 How it works</button>
+                <button className="btn btn-ghost" onClick={() => setTab('guide')}>How it works</button>
                 <button className="btn btn-primary" onClick={() => setShowAddTunnel(true)}>
-                  <Icons.Plus size={13}/> Create first tunnel
+                  <Icons.Plus size={16}/> Create first tunnel
                 </button>
               </div>
             </div>
@@ -168,14 +152,14 @@ const ServersPage = ({ pushToast }) => {
                   }} onClick={() => setExpandedTunnel(expanded ? null : t.id)}>
                     {/* method */}
                     <div style={{
-                      padding: '4px 10px', borderRadius: 'var(--r-sm)', fontSize: 11.5, fontWeight: 700,
-                      background: mc + '22', color: mc, letterSpacing: '0.04em', flexShrink: 0,
+                      padding: '4px 10px', borderRadius: 'var(--r-sm)', fontSize:12, fontWeight: 700,
+                      background: fade(mc, 13), color: mc, flexShrink: 0,
                     }}>{mi.label || t.method.toUpperCase()}</div>
 
                     {isReverse && (
                       <div style={{
-                        padding: '2px 7px', borderRadius: 'var(--r-sm)', fontSize: 10, fontWeight: 600,
-                        background: 'oklch(70% 0.18 300 / 0.15)', color: 'oklch(70% 0.18 300)',
+                        padding: '2px 7px', borderRadius: 'var(--r-sm)', fontSize:12, fontWeight: 600,
+                        background: 'var(--accent-tint)', color: 'var(--accent)',
                         flexShrink: 0,
                       }}>REVERSE</div>
                     )}
@@ -183,7 +167,7 @@ const ServersPage = ({ pushToast }) => {
                     {/* name & route */}
                     <div style={{ flex: 1, minWidth: 180 }}>
                       <div style={{ fontWeight: 600, fontSize: 13.5 }}>{t.name}</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2, fontFamily: 'var(--font-mono)' }}>
+                      <div style={{ fontSize:12, color: 'var(--muted)', marginTop: 2, fontFamily: 'var(--font-mono)' }}>
                         <span style={{ color: SERVER_TYPE_COLORS.in }}>
                           {t.in_server ? t.in_server.ip : 'IN'}
                         </span>
@@ -198,16 +182,13 @@ const ServersPage = ({ pushToast }) => {
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}
                          onClick={e => { e.stopPropagation(); toggleTunnel(t); }}>
                       <div className={`switch ${t.enabled ? 'on' : ''}`}/>
-                      <span style={{ fontSize: 11.5, color: 'var(--muted)', width: 22 }}>
+                      <span style={{ fontSize:12, color: 'var(--muted)', width: 22 }}>
                         {t.enabled ? 'on' : 'off'}
                       </span>
                     </div>
 
                     {/* expand arrow */}
-                    <Icons.ChevDown size={14} style={{
-                      color: 'var(--muted)', transition: 'transform 0.2s',
-                      transform: expanded ? 'rotate(180deg)' : 'none', flexShrink: 0,
-                    }}/>
+                    <span style={{ display:'grid', color:'var(--muted)', transition:'transform 0.2s', transform: expanded ? 'rotate(180deg)' : 'none' }}><Icons.ChevDown size={18}/></span>
                   </div>
 
                   {/* ── expanded: install commands ── */}
@@ -237,16 +218,16 @@ const ServersPage = ({ pushToast }) => {
           {servers.filter(s => s.is_active_outbound).length > 0 && (
             <div style={{
               marginBottom: 14, padding: '10px 14px', borderRadius: 'var(--r-md)',
-              background: 'oklch(72% 0.18 140 / 0.07)',
-              border: '1px solid oklch(72% 0.18 140 / 0.35)',
+              background: 'var(--accent-tint)',
+              border: '1px solid color-mix(in srgb, var(--accent) 35%, transparent)',
               display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
             }}>
-              <div style={{ width: 8, height: 8, borderRadius: '50%', background: 'oklch(72% 0.18 140)', flexShrink: 0 }}/>
-              <div style={{ flex: 1, fontSize: 12.5, color: 'oklch(60% 0.18 140)', fontWeight: 600 }}>
+              <div style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--accent)', flexShrink: 0 }}/>
+              <div style={{ flex: 1, fontSize:13, color: 'var(--accent)', fontWeight: 600 }}>
                 {servers.filter(s => s.is_active_outbound).length} active outbound(s):&nbsp;
                 {servers.filter(s => s.is_active_outbound).map(s => `${s.name} (${s.ip})`).join(' · ')}
               </div>
-              <button className="btn btn-ghost" style={{ fontSize: 11, padding: '3px 10px', color: 'var(--danger)' }}
+              <button className="btn btn-ghost" style={{ fontSize:12, padding: '3px 10px', color: 'var(--danger)' }}
                 onClick={() => {
                   fetch('/api/servers/clear-active-outbound', { method: 'POST' })
                     .then(() => { load(); pushToast('All outbounds cleared'); });
@@ -273,7 +254,7 @@ const ServersPage = ({ pushToast }) => {
             <div className="card" style={{ padding: 48, textAlign: 'center', color: 'var(--muted)' }}>
               <Icons.Server size={32} style={{ marginBottom: 12, opacity: 0.4 }}/>
               <div>No servers found.</div>
-              <div style={{ fontSize: 12.5, marginTop: 6 }}>
+              <div style={{ fontSize:13, marginTop: 6 }}>
                 Add an IN server (relay/entry) and an OUT server (exit node / panel host).
               </div>
             </div>
@@ -281,25 +262,21 @@ const ServersPage = ({ pushToast }) => {
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: 14 }}>
             {visibleServers.map((s, i) => {
-              const offline  = s.status === 'down';
-              const degraded = s.status === 'degraded';
-              const r = fakeRand(s.id * 13 + 7);
-              const spark = Array.from({ length: 24 }, () =>
-                offline ? 0 : Math.max(5, (s.load||0) + (r()-0.5)*25));
+              const offline = s.status === 'down';
               const stype = s.server_type || 'out';
               const scolor = SERVER_TYPE_COLORS[stype] || 'var(--accent)';
-              const stypeLabel = { in: 'IN', out: 'OUT', both: 'IN+OUT' }[stype] || 'OUT';
+              const stypeLabel = { in:'Entry', out:'Exit', both:'Entry and exit' }[stype] || 'Exit';
 
               return (
                 <div key={s.id} className="card hover" style={{ padding: 16, animationDelay: `${i*40}ms` }}>
                   <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 10 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <div className="srv-flag" style={{ width: 42, height: 32, fontSize: 11.5 }}>
+                      <div className="srv-flag" style={{ width: 42, height: 32, fontSize:12 }}>
                         {(s.code||'XX').slice(0,2).toUpperCase()}
                       </div>
                       <div>
-                        <div style={{ fontFamily: 'var(--font-mono)', fontWeight: 500, fontSize: 13.5 }}>{s.name}</div>
-                        <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>{s.region}</div>
+                        <div style={{ fontWeight:700, fontSize:16, overflowWrap:'anywhere' }}>{s.name}</div>
+                        <div style={{ fontSize:12, color: 'var(--muted)', marginTop: 2 }}>{s.region}</div>
                       </div>
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
@@ -307,43 +284,31 @@ const ServersPage = ({ pushToast }) => {
                         {s.status==='online' ? 'Online' : s.status==='degraded' ? 'Degraded' : 'Offline'}
                       </Badge>
                       <span style={{
-                        fontSize: 10, fontWeight: 700, padding: '2px 6px',
+                        fontSize:12, fontWeight: 700, padding: '2px 6px',
                         borderRadius: 'var(--r-sm)',
-                        background: scolor + '22', color: scolor, letterSpacing: '0.04em',
+                        background: fade(scolor, 13), color: scolor,
                       }}>{stypeLabel}</span>
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '12px 0', borderTop: '1px dashed var(--border)', borderBottom: '1px dashed var(--border)' }}>
-                    {!offline ? <Ring value={s.load||0} size={62}/> : (
-                      <div style={{ width: 62, height: 62, display: 'grid', placeItems: 'center', color: 'var(--muted)' }}>
-                        <Icons.Power size={20}/>
-                      </div>
-                    )}
-                    <div style={{ flex: 1 }}>
-                      <SRow label="IP"    val={s.ip||'—'}     mono/>
-                      <SRow label="Ping"  val={offline ? '—' : `${s.ping||0} ms`}/>
-                      <SRow label="Users" val={s.users||0}/>
-                    </div>
-                  </div>
-
-                  <div style={{ marginTop: 12, height: 40 }}>
-                    {!offline && <Sparkline data={spark} h={40} stroke={degraded ? 'var(--warn)' : 'var(--accent)'}/>}
+                  <div style={{ padding:'12px 0', borderTop:'1px solid var(--border)' }}>
+                    <SRow label="Address" val={s.ip || 'Not set'} mono/>
+                    <SRow label="Ping" val={offline || !s.ping ? 'Not measured' : `${s.ping} ms`}/>
                   </div>
 
                   {s.notes && (
-                    <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 8, fontStyle: 'italic' }}>
+                    <div style={{ fontSize:12, color: 'var(--muted)', marginTop: 8, fontStyle: 'italic' }}>
                       {s.notes}
                     </div>
                   )}
 
                   <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
-                    <button className="btn btn-ghost" style={{ padding: '5px 10px', fontSize: 12, flex: 1 }}
-                      onClick={() => setEditServer(s)}><Icons.Settings size={12}/> Edit</button>
-                    <button className="btn btn-ghost" style={{ padding: '5px 10px', fontSize: 12, flex: 1 }}
-                      onClick={() => pushToast(`Pinging ${s.name}…`)}><Icons.Activity size={12}/> Ping</button>
-                    <button className="btn btn-ghost" style={{ padding: '5px 10px', fontSize: 12, color: 'var(--danger)' }}
-                      onClick={() => deleteServer(s.id)}><Icons.Trash size={12}/></button>
+                    <button className="btn btn-ghost" style={{ flex: 1 }}
+                      onClick={() => setEditServer(s)}><Icons.Edit size={16}/> Edit</button>
+                    <button className="btn btn-ghost" style={{ flex: 1 }}
+                      onClick={() => pingServer(s)} disabled={pinging === s.id}><Icons.Activity size={16}/> {pinging === s.id ? 'Pinging…' : 'Ping'}</button>
+                    <button className="btn btn-ghost" style={{ color: 'var(--danger)' }} title={`Delete ${s.name}`} aria-label={`Delete ${s.name}`}
+                      onClick={() => deleteServer(s.id)}><Icons.Trash size={16}/></button>
                   </div>
                   {/* Xray bridge section for OUT servers */}
                   {(stype === 'out' || stype === 'both') && (
@@ -412,9 +377,9 @@ const ExpandedTunnel = ({ t, isReverse, curlCmd, scriptUrl, pushToast, onEdit, o
   };
 
   const ACTION_TABS = [
-    { key: 'install',   label: '⬇ Install',   color: 'var(--accent)' },
-    { key: 'uninstall', label: '🗑 Uninstall', color: 'var(--danger)' },
-    { key: 'reinstall', label: '↺ Reinstall',  color: 'var(--warn)'   },
+    { key: 'install',   label: 'Install',   color: 'var(--accent)' },
+    { key: 'uninstall', label: 'Uninstall', color: 'var(--danger)' },
+    { key: 'reinstall', label: 'Reinstall',  color: 'var(--warn)'   },
   ];
 
   return (
@@ -423,14 +388,14 @@ const ExpandedTunnel = ({ t, isReverse, curlCmd, scriptUrl, pushToast, onEdit, o
       <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
         {ACTION_TABS.map(a => (
           <button key={a.key} onClick={() => setScriptAction(a.key)} style={{
-            padding: '4px 12px', borderRadius: 'var(--r-sm)', fontSize: 11.5, fontWeight: 600,
+            padding: '4px 12px', borderRadius: 'var(--r-sm)', fontSize:12, fontWeight: 600,
             cursor: 'pointer', border: `1px solid ${scriptAction === a.key ? a.color : 'var(--border)'}`,
-            background: scriptAction === a.key ? a.color + '18' : 'var(--surface)',
+            background: scriptAction === a.key ? fade(a.color, 9) : 'var(--surface)',
             color: scriptAction === a.key ? a.color : 'var(--muted)', transition: 'all 0.12s',
           }}>{a.label}</button>
         ))}
         {scriptAction !== 'install' && (
-          <div style={{ marginLeft: 4, fontSize: 11.5, color: 'var(--muted)', alignSelf: 'center' }}>
+          <div style={{ marginLeft: 4, fontSize:12, color: 'var(--muted)', alignSelf: 'center' }}>
             {scriptAction === 'uninstall' ? 'Removes services/configs from server' : 'Removes then reinstalls from scratch'}
           </div>
         )}
@@ -447,7 +412,7 @@ const ExpandedTunnel = ({ t, isReverse, curlCmd, scriptUrl, pushToast, onEdit, o
             color={SERVER_TYPE_COLORS.out}
             pushToast={pushToast}
           />
-          <div style={{ margin: '14px 0', borderTop: '1px dashed var(--border)' }}/>
+          <div style={{ margin: '14px 0', borderTop: '1px solid var(--border)' }}/>
           <StepInstall
             step={2}
             label={`Run on IN server (${scriptAction})`}
@@ -483,21 +448,21 @@ const ExpandedTunnel = ({ t, isReverse, curlCmd, scriptUrl, pushToast, onEdit, o
 
       {/* Footer: token + buttons */}
       <div style={{ marginTop: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-        <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+        <div style={{ fontSize:12, color: 'var(--muted)' }}>
           <span>Auth token: </span>
           <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-2)' }}>{t.secret}</span>
         </div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <button className="btn btn-ghost" style={{ fontSize: 11.5, padding: '5px 10px', color: 'oklch(72% 0.18 140)' }}
+          <button className="btn btn-ghost" style={{ fontSize:12, padding: '5px 10px', color: 'var(--accent)' }}
             onClick={createInbound} disabled={creating}
             title="Create a VLESS/TCP inbound on the IN server port for this tunnel">
-            <Icons.Plus size={12}/> {creating ? 'Creating…' : 'Create inbound'}
+            <Icons.Plus size={16}/> {creating ? 'Creating…' : 'Create inbound'}
           </button>
-          <button className="btn btn-ghost" style={{ fontSize: 11.5, padding: '5px 10px' }} onClick={onEdit}>
-            <Icons.Settings size={12}/> Edit
+          <button className="btn btn-ghost" style={{ fontSize:12, padding: '5px 10px' }} onClick={onEdit}>
+            <Icons.Settings size={16}/> Edit
           </button>
-          <button className="btn btn-ghost" style={{ fontSize: 11.5, padding: '5px 10px', color: 'var(--danger)' }} onClick={onDelete}>
-            <Icons.Trash size={12}/> Delete
+          <button className="btn btn-ghost" style={{ fontSize:12, padding: '5px 10px', color: 'var(--danger)' }} onClick={onDelete}>
+            <Icons.Trash size={16}/> Delete
           </button>
         </div>
       </div>
@@ -506,10 +471,10 @@ const ExpandedTunnel = ({ t, isReverse, curlCmd, scriptUrl, pushToast, onEdit, o
       {scriptAction === 'install' && t.in_server?.ip && (
         <div style={{
           marginTop: 10, padding: '8px 12px', borderRadius: 'var(--r-md)',
-          background: 'oklch(72% 0.14 240 / 0.08)', border: '1px solid oklch(72% 0.14 240 / 0.25)',
-          fontSize: 11.5, color: 'oklch(72% 0.14 240)', lineHeight: 1.6,
+          background: 'var(--accent-tint)', border: '1px solid color-mix(in srgb, var(--accent) 25%, transparent)',
+          fontSize:12, color: 'var(--accent)', lineHeight: 1.6,
         }}>
-          💡 After setup, click <strong>Create inbound</strong> above (or edit an existing inbound) and set
+          After setup, click <strong>Create inbound</strong> above (or edit an existing inbound) and set
           the <em>Server address</em> to <code style={{ fontFamily: 'var(--font-mono)' }}>{t.in_server.ip}</code> so
           user configs point to the IN server IP.
         </div>
@@ -524,12 +489,12 @@ const StepInstall = ({ step, label, hint, cmd, url, color, pushToast }) => (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
       <div style={{
         width: 22, height: 22, borderRadius: '50%', display: 'flex', alignItems: 'center',
-        justifyContent: 'center', fontSize: 11, fontWeight: 700, flexShrink: 0,
-        background: color + '33', color: color,
+        justifyContent: 'center', fontSize:12, fontWeight: 700, flexShrink: 0,
+        background: fade(color, 20), color: color,
       }}>{step}</div>
       <div>
-        <div style={{ fontSize: 12.5, fontWeight: 600, color: color }}>{label}</div>
-        {hint && <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{hint}</div>}
+        <div style={{ fontSize:13, fontWeight: 600, color: color }}>{label}</div>
+        {hint && <div style={{ fontSize:12, color: 'var(--muted)' }}>{hint}</div>}
       </div>
     </div>
     {/* install command */}
@@ -540,7 +505,7 @@ const StepInstall = ({ step, label, hint, cmd, url, color, pushToast }) => (
     }}>
       <div style={{
         flex: 1, padding: '9px 12px', fontFamily: 'var(--font-mono)',
-        fontSize: 11.5, color: 'var(--text-2)', wordBreak: 'break-all',
+        fontSize:12, color: 'var(--text-2)', wordBreak: 'break-all',
         userSelect: 'all',
       }}>{cmd}</div>
       <button
@@ -553,11 +518,11 @@ const StepInstall = ({ step, label, hint, cmd, url, color, pushToast }) => (
         }}
         title="Copy command"
       >
-        <Icons.Copy size={13}/> Copy
+        <Icons.Copy size={16}/> Copy
       </button>
     </div>
     {/* or download link */}
-    <div style={{ marginTop: 5, fontSize: 11.5, color: 'var(--muted)' }}>
+    <div style={{ marginTop: 5, fontSize:12, color: 'var(--muted)' }}>
       Or{' '}
       <a href={url} download style={{ color: 'var(--accent)', textDecoration: 'none' }}>
         download the .sh file
@@ -569,7 +534,7 @@ const StepInstall = ({ step, label, hint, cmd, url, color, pushToast }) => (
 
 // ── tiny stat row ─────────────────────────────────────────────────────────────
 const SRow = ({ label, val, mono }) => (
-  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, marginTop: 4 }}>
+  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize:12, marginTop: 4 }}>
     <span style={{ color: 'var(--muted)' }}>{label}</span>
     <span style={{ fontWeight: 500, fontFamily: mono ? 'var(--font-mono)' : undefined }}>{val}</span>
   </div>
@@ -601,7 +566,7 @@ const HowItWorksGuide = () => (
         ) : (
           <div key={i} style={{
             padding: '6px 14px', borderRadius: 'var(--r-md)', textAlign: 'center',
-            background: b.color + '20', border: `1px solid ${b.color}44`, color: b.color,
+            background: fade(b.color, 13), border: `1px solid ${fade(b.color, 27)}`, color: b.color,
             fontWeight: 600, fontSize: 12, whiteSpace: 'pre-line',
           }}>{b.label}</div>
         ))}
@@ -631,13 +596,13 @@ const HowItWorksGuide = () => (
       ].map(s => (
         <div key={s.n} style={{ display: 'flex', gap: 14, marginBottom: 16 }}>
           <div style={{
-            width: 28, height: 28, borderRadius: '50%', background: 'var(--accent)', color: '#fff',
+            width: 28, height: 28, borderRadius: '50%', background: 'var(--fill)', color: '#fff',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             fontSize: 13, fontWeight: 700, flexShrink: 0,
           }}>{s.n}</div>
           <div>
             <div style={{ fontWeight: 600, fontSize: 13.5, marginBottom: 4 }}>{s.title}</div>
-            <div style={{ fontSize: 12.5, color: 'var(--text-2)', lineHeight: 1.65 }}>{s.body}</div>
+            <div style={{ fontSize:13, color: 'var(--text-2)', lineHeight: 1.65 }}>{s.body}</div>
           </div>
         </div>
       ))}
@@ -647,7 +612,7 @@ const HowItWorksGuide = () => (
     <div className="card" style={{ padding: '18px 20px' }}>
       <div className="section-title" style={{ marginBottom: 12 }}>Tunnel method comparison</div>
       <div style={{ overflowX: 'auto' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize:13 }}>
           <thead>
             <tr style={{ borderBottom: '1px solid var(--border)' }}>
               {['Method','Type','Complexity','UDP','Notes'].map(h => (
@@ -657,16 +622,16 @@ const HowItWorksGuide = () => (
           </thead>
           <tbody>
             {[
-              ['HAProxy',  'Forward', '⭐',    '❌', 'Mature, TCP only, minimal overhead'],
-              ['Xray',     'Forward', '⭐',    '✅', 'Uses dokodemo-door, TCP+UDP'],
-              ['GOST',     'Forward', '⭐⭐',  '✅', 'Single binary, TCP+UDP'],
-              ['iptables', 'Forward', '⭐',    '✅', 'Kernel-level, zero overhead'],
-              ['socat',    'Forward', '⭐',    '❌', 'Simplest possible relay'],
-              ['Nginx',    'Forward', '⭐⭐',  '✅', 'Good if Nginx already installed'],
-              ['Backhaul', 'Reverse', '⭐⭐',  '✅', 'IN server connects out; good for filtered IPs'],
-              ['FRP',      'Reverse', '⭐⭐',  '✅', 'Popular, stable, TOML config'],
-              ['Rathole',  'Reverse', '⭐⭐',  '✅', 'Rust binary, very lightweight'],
-              ['Chisel',   'Reverse', '⭐⭐',  '✅', 'Tunnels over HTTP/WebSocket'],
+              ['HAProxy', 'Forward', 'Simple', 'No', 'Mature, TCP only, minimal overhead'],
+              ['Xray', 'Forward', 'Simple', 'Yes', 'Uses dokodemo-door, TCP+UDP'],
+              ['GOST', 'Forward', 'Medium', 'Yes', 'Single binary, TCP+UDP'],
+              ['iptables', 'Forward', 'Simple', 'Yes', 'Kernel-level, zero overhead'],
+              ['socat', 'Forward', 'Simple', 'No', 'Simplest possible relay'],
+              ['Nginx', 'Forward', 'Medium', 'Yes', 'Good if Nginx already installed'],
+              ['Backhaul', 'Reverse', 'Medium', 'Yes', 'IN server connects out; good for filtered IPs'],
+              ['FRP', 'Reverse', 'Medium', 'Yes', 'Popular, stable, TOML config'],
+              ['Rathole', 'Reverse', 'Medium', 'Yes', 'Rust binary, very lightweight'],
+              ['Chisel', 'Reverse', 'Medium', 'Yes', 'Tunnels over HTTP/WebSocket'],
             ].map(([name, type, cx, udp, note]) => {
               const mc = METHOD_COLOR[name.toLowerCase()] || 'var(--accent)';
               return (
@@ -674,10 +639,10 @@ const HowItWorksGuide = () => (
                   <td style={{ padding: '7px 10px' }}>
                     <span style={{
                       padding: '2px 8px', borderRadius: 'var(--r-sm)',
-                      background: mc + '20', color: mc, fontWeight: 600, fontSize: 11.5,
+                      background: fade(mc, 13), color: mc, fontWeight: 600, fontSize:12,
                     }}>{name}</span>
                   </td>
-                  <td style={{ padding: '7px 10px', color: type==='Reverse' ? 'oklch(70% 0.18 300)' : 'var(--text-2)' }}>
+                  <td style={{ padding: '7px 10px', color: type==='Reverse' ? 'var(--accent)' : 'var(--text-2)' }}>
                     {type}
                   </td>
                   <td style={{ padding: '7px 10px' }}>{cx}</td>
@@ -691,7 +656,7 @@ const HowItWorksGuide = () => (
       </div>
       <div style={{
         marginTop: 14, padding: '10px 14px', borderRadius: 'var(--r-md)',
-        background: 'oklch(70% 0.18 300 / 0.08)', border: '1px solid oklch(70% 0.18 300 / 0.3)',
+        background: 'var(--accent-tint)', border: '1px solid color-mix(in srgb, var(--accent) 30%, transparent)',
         fontSize: 12, color: 'var(--text-2)', lineHeight: 1.6,
       }}>
         <strong>When to use Reverse tunnels</strong>: If the IN server's IP is clean but it can't receive inbound
@@ -766,7 +731,7 @@ const OutProxyCard = ({ server, isActive, onActivate, onDeactivate, pushToast })
 
   return (
     <div style={{
-      marginTop: 10, borderTop: '1px dashed var(--border)',
+      marginTop: 10, borderTop: '1px solid var(--border)',
       paddingTop: 8,
     }}>
       {/* Header row */}
@@ -775,13 +740,13 @@ const OutProxyCard = ({ server, isActive, onActivate, onDeactivate, pushToast })
         <div style={{ display:'flex', alignItems:'center', gap:6 }}>
           <div style={{
             width:8, height:8, borderRadius:'50%',
-            background: isActive ? 'oklch(72% 0.18 140)' : 'var(--muted)',
+            background: isActive ? 'var(--accent)' : 'var(--muted)',
           }}/>
-          <span style={{ fontSize:12, fontWeight:600, color: isActive ? 'oklch(72% 0.18 140)' : 'var(--muted)' }}>
+          <span style={{ fontSize:12, fontWeight:600, color: isActive ? 'var(--accent)' : 'var(--muted)' }}>
             Xray bridge {isActive ? '— ACTIVE OUTBOUND' : ''}
           </span>
         </div>
-        <Icons.ChevDown size={12} style={{ color:'var(--muted)', transform: open?'rotate(180deg)':'none', transition:'0.2s' }}/>
+        <Icons.ChevDown size={16} style={{ color:'var(--muted)', transform: open?'rotate(180deg)':'none', transition:'0.2s' }}/>
       </div>
 
       {open && (
@@ -793,16 +758,16 @@ const OutProxyCard = ({ server, isActive, onActivate, onDeactivate, pushToast })
               {/* Port + Protocol */}
               <div style={{display:'flex',gap:8}}>
                 <div style={{flex:1}}>
-                  <div style={{fontSize:11, color:'var(--muted)', marginBottom:3}}>Bridge port</div>
+                  <div style={{fontSize:12, color:'var(--muted)', marginBottom:3}}>Bridge port</div>
                   <input className="input mono" type="number" value={port}
                     onChange={e=>setPort(e.target.value)} style={{fontSize:12}}/>
                 </div>
                 <div style={{flex:1}}>
-                  <div style={{fontSize:11, color:'var(--muted)', marginBottom:3}}>Protocol</div>
+                  <div style={{fontSize:12, color:'var(--muted)', marginBottom:3}}>Protocol</div>
                   <div style={{display:'flex',gap:4}}>
                     {['vless','vmess'].map(p=>(
                       <button key={p} onClick={()=>setProto(p)} style={{
-                        flex:1, padding:'5px 0', borderRadius:'var(--r-sm)', fontSize:11, fontWeight:600,
+                        flex:1, padding:'5px 0', borderRadius:'var(--r-sm)', fontSize:12, fontWeight:600,
                         cursor:'pointer', border:`1.5px solid ${proto===p?'var(--accent)':'var(--border)'}`,
                         background:proto===p?'var(--accent-tint)':'var(--surface)',
                         color:proto===p?'var(--accent)':'var(--muted)',
@@ -811,7 +776,7 @@ const OutProxyCard = ({ server, isActive, onActivate, onDeactivate, pushToast })
                   </div>
                 </div>
                 <div style={{alignSelf:'flex-end'}}>
-                  <button className="btn btn-ghost" style={{fontSize:11,padding:'5px 8px'}}
+                  <button className="btn btn-ghost" style={{fontSize:12,padding:'5px 8px'}}
                     onClick={save} disabled={saving}>
                     {saving?'…':'Save'}
                   </button>
@@ -822,19 +787,19 @@ const OutProxyCard = ({ server, isActive, onActivate, onDeactivate, pushToast })
               <div style={{
                 padding:'7px 10px', background:'var(--surface-2)',
                 border:'1px solid var(--border)', borderRadius:'var(--r-md)',
-                fontSize:11, fontFamily:'var(--font-mono)', color:'var(--muted)',
+                fontSize:12, color:'var(--muted)',
                 display:'flex', alignItems:'center', gap:8,
               }}>
                 <span style={{flex:1, wordBreak:'break-all'}}>{cfg.out_proxy_uuid}</span>
                 <button className="icon-btn-sm" title="Copy UUID"
                   onClick={()=>copyText(cfg.out_proxy_uuid).then(()=>pushToast('UUID copied'))}>
-                  <Icons.Copy size={11}/>
+                  <Icons.Copy size={16}/>
                 </button>
               </div>
 
               {/* Install command */}
               <div>
-                <div style={{fontSize:11, color:'var(--muted)', marginBottom:4}}>
+                <div style={{fontSize:12, color:'var(--muted)', marginBottom:4}}>
                   Step 1 — Run on <strong>{server.name} ({server.ip})</strong> to install bridge:
                 </div>
                 <div style={{
@@ -844,7 +809,7 @@ const OutProxyCard = ({ server, isActive, onActivate, onDeactivate, pushToast })
                 }}>
                   <div style={{
                     flex:1, padding:'8px 10px', fontFamily:'var(--font-mono)',
-                    fontSize:10.5, color:'var(--text-2)', wordBreak:'break-all', userSelect:'all',
+                    fontSize:12, color:'var(--text-2)', wordBreak:'break-all', userSelect:'all',
                   }}>{curlCmd || '— select server first —'}</div>
                   {curlCmd && (
                     <button onClick={()=>copyText(curlCmd).then(()=>pushToast('Command copied!'))}
@@ -853,9 +818,9 @@ const OutProxyCard = ({ server, isActive, onActivate, onDeactivate, pushToast })
                         background:'var(--surface-2)', border:'none',
                         borderLeft:'1px solid var(--border)', cursor:'pointer',
                         color:'var(--text-2)', flexShrink:0, display:'flex', alignItems:'center', gap:4,
-                        fontSize:11, fontWeight:500,
+                        fontSize:12, fontWeight:500,
                       }}>
-                      <Icons.Copy size={12}/> Copy
+                      <Icons.Copy size={16}/> Copy
                     </button>
                   )}
                 </div>
@@ -865,16 +830,16 @@ const OutProxyCard = ({ server, isActive, onActivate, onDeactivate, pushToast })
               <div style={{
                 display:'flex', alignItems:'center', justifyContent:'space-between',
                 padding:'8px 10px', borderRadius:'var(--r-md)',
-                border:`1px solid ${isActive?'oklch(72% 0.18 140 / 0.4)':'var(--border)'}`,
-                background: isActive?'oklch(72% 0.18 140 / 0.07)':'var(--surface-2)',
+                border:`1px solid ${isActive?'color-mix(in srgb, var(--accent) 40%, transparent)':'var(--border)'}`,
+                background: isActive?'var(--accent-tint)':'var(--surface-2)',
               }}>
                 <div>
                   <div style={{fontSize:12, fontWeight:600}}>
                     {isActive
-                      ? '✓ Active outbound — traffic exits via this server'
+                      ? 'Active outbound — traffic exits via this server'
                       : 'Step 2 — Add as active outbound'}
                   </div>
-                  <div style={{fontSize:11, color:'var(--muted)', marginTop:1}}>
+                  <div style={{fontSize:12, color:'var(--muted)', marginTop:1}}>
                     {isActive
                       ? 'This server is in the active exit pool. Multiple servers = load balanced.'
                       : 'Adds this server to the exit IP pool. Panel supports multiple simultaneous outbounds.'}
@@ -882,20 +847,20 @@ const OutProxyCard = ({ server, isActive, onActivate, onDeactivate, pushToast })
                 </div>
                 <button
                   className={`btn ${isActive ? 'btn-ghost' : 'btn-primary'}`}
-                  style={{fontSize:11, padding:'5px 12px', flexShrink:0, ...(isActive?{color:'var(--danger)'}:{})}}
+                  style={{fontSize:12, padding:'5px 12px', flexShrink:0, ...(isActive?{color:'var(--danger)'}:{})}}
                   onClick={isActive ? deactivate : activate}
                   disabled={toggling}>
-                  {toggling ? '⏳' : isActive ? 'Remove' : 'Activate'}
+                  {toggling ? 'Working…' : isActive ? 'Remove' : 'Activate'}
                 </button>
               </div>
 
               {isActive && (
                 <div style={{
-                  fontSize:11.5, color:'oklch(72% 0.18 140)', lineHeight:1.6,
-                  padding:'8px 10px', background:'oklch(72% 0.18 140 / 0.07)',
-                  border:'1px solid oklch(72% 0.18 140 / 0.3)', borderRadius:'var(--r-md)',
+                  fontSize:12, color:'var(--accent)', lineHeight:1.6,
+                  padding:'8px 10px', background:'var(--accent-tint)',
+                  border:'1px solid color-mix(in srgb, var(--accent) 30%, transparent)', borderRadius:'var(--r-md)',
                 }}>
-                  Flow: User → [IN relay] → tunnel → Xray → [{server.ip}:{cfg.out_proxy_port}] → Internet 🌍
+                  Flow: User → [IN relay] → tunnel → Xray → [{server.ip}:{cfg.out_proxy_port}] → Internet 
                 </div>
               )}
             </>
@@ -917,6 +882,8 @@ const ServerModal = ({ server, onClose, onSave }) => {
   const [serverType, setServerType] = React.useState(server?.server_type || 'out');
   const [status,     setStatus]     = React.useState(server?.status      || 'online');
   const [notes,      setNotes]      = React.useState(server?.notes       || '');
+  const [pingHost,   setPingHost]   = React.useState(server?.ping_host   || '');
+  const [error,      setError]      = React.useState('');
   const [saving,     setSaving]     = React.useState(false);
 
   const save = () => {
@@ -926,11 +893,11 @@ const ServerModal = ({ server, onClose, onSave }) => {
     fetch(url, {
       method: editing ? 'PUT' : 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, ip, region, code, server_type: serverType, status, notes }),
+      body: JSON.stringify({ name, ip, region, code, server_type: serverType, status, notes, ping_host: pingHost.trim() }),
     })
       .then(r => r.json())
-      .then(() => { setSaving(false); onSave(); })
-      .catch(() => setSaving(false));
+      .then(d => { setSaving(false); if (d.error) setError(d.error); else onSave(); })
+      .catch(() => { setSaving(false); setError('Saving failed. Try again.'); });
   };
 
   const typeOpts = [
@@ -941,7 +908,7 @@ const ServerModal = ({ server, onClose, onSave }) => {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={e => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
         <div className="modal-head">
           <div>
             <div className="modal-title">{editing ? 'Edit server' : 'Add server'}</div>
@@ -949,7 +916,7 @@ const ServerModal = ({ server, onClose, onSave }) => {
               {editing ? server.ip : 'Register a new server node'}
             </div>
           </div>
-          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={15}/></button>
+          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={16}/></button>
         </div>
         <div className="modal-body">
           <div className="field">
@@ -959,13 +926,13 @@ const ServerModal = ({ server, onClose, onSave }) => {
                 <div key={opt.value} onClick={() => setServerType(opt.value)} style={{
                   padding: '10px 12px', borderRadius: 'var(--r-md)', cursor: 'pointer',
                   border: `1.5px solid ${serverType === opt.value ? opt.color : 'var(--border)'}`,
-                  background: serverType === opt.value ? opt.color + '18' : 'var(--surface-2)',
+                  background: serverType === opt.value ? fade(opt.color, 9) : 'var(--surface-2)',
                   transition: 'all 0.12s',
                 }}>
-                  <div style={{ fontSize: 12.5, fontWeight: 600, color: serverType===opt.value ? opt.color : 'var(--text)' }}>
+                  <div style={{ fontSize:13, fontWeight: 600, color: serverType===opt.value ? opt.color : 'var(--text)' }}>
                     {opt.label}
                   </div>
-                  <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>{opt.desc}</div>
+                  <div style={{ fontSize:12, color: 'var(--muted)', marginTop: 2 }}>{opt.desc}</div>
                 </div>
               ))}
             </div>
@@ -1003,15 +970,22 @@ const ServerModal = ({ server, onClose, onSave }) => {
             </div>
           </div>
           <div className="field">
+            <label className="field-label">Ping address (optional)</label>
+            <input className="input mono" placeholder="203.0.113.10" value={pingHost}
+              onChange={e => setPingHost(e.target.value)}/>
+            <span className="field-hint">For a server behind a tunnel: its real address, so its ping can be measured.</span>
+          </div>
+          <div className="field">
             <label className="field-label">Notes (optional)</label>
             <input className="input" placeholder="Any notes…" value={notes}
               onChange={e => setNotes(e.target.value)}/>
           </div>
+          {error && <Badge kind="down">{error}</Badge>}
         </div>
         <div className="modal-foot">
           <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
           <button className="btn btn-primary" onClick={save} disabled={saving || !name || !ip}>
-            <Icons.Check size={14}/> {saving ? 'Saving…' : (editing ? 'Save changes' : 'Add server')}
+            <Icons.Check size={16}/> {saving ? 'Saving…' : (editing ? 'Save changes' : 'Add server')}
           </button>
         </div>
       </div>
@@ -1117,7 +1091,7 @@ const TunnelModal = ({ tunnel, servers, onClose, onSave, pushToast }) => {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" style={{ maxWidth: 540 }} onClick={e => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" style={{ maxWidth: 540 }} onClick={e => e.stopPropagation()}>
         <div className="modal-head">
           <div>
             <div className="modal-title">{editing ? 'Edit tunnel' : 'Create tunnel'}</div>
@@ -1125,7 +1099,7 @@ const TunnelModal = ({ tunnel, servers, onClose, onSave, pushToast }) => {
               {selectedMethod.desc}
             </div>
           </div>
-          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={15}/></button>
+          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={16}/></button>
         </div>
         <div className="modal-body">
           <div className="field">
@@ -1145,13 +1119,13 @@ const TunnelModal = ({ tunnel, servers, onClose, onSave, pushToast }) => {
                   <div key={m.value} onClick={() => setMethod(m.value)} style={{
                     padding: '7px 8px', borderRadius: 'var(--r-md)', cursor: 'pointer', textAlign: 'center',
                     border: `1.5px solid ${sel ? mc : 'var(--border)'}`,
-                    background: sel ? mc + '18' : 'var(--surface-2)', transition: 'all 0.1s',
+                    background: sel ? fade(mc, 9) : 'var(--surface-2)', transition: 'all 0.1s',
                   }}>
                     <div style={{ fontSize: 12, fontWeight: 600, color: sel ? mc : 'var(--text)' }}>
                       {m.label}
                     </div>
                     {m.reverse && (
-                      <div style={{ fontSize: 9, color: sel ? mc : 'var(--muted)', marginTop: 1 }}>REVERSE</div>
+                      <div style={{ fontSize:12, color: sel ? mc : 'var(--muted)', marginTop: 1 }}>REVERSE</div>
                     )}
                   </div>
                 );
@@ -1171,11 +1145,11 @@ const TunnelModal = ({ tunnel, servers, onClose, onSave, pushToast }) => {
               ))}
             </select>
             {inCandidates.length === 0 && (
-              <div style={{ fontSize: 11, color: 'var(--warn)', marginTop: 3 }}>
+              <div style={{ fontSize:12, color: 'var(--warn)', marginTop: 3 }}>
                 No IN servers — add one in the Servers tab first.
               </div>
             )}
-            <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
+            <div style={{ fontSize:12, color: 'var(--muted)', marginTop: 4 }}>
               OUT side is always <strong>this panel server</strong>.
             </div>
           </div>
@@ -1210,7 +1184,7 @@ const TunnelModal = ({ tunnel, servers, onClose, onSave, pushToast }) => {
                 <button className="btn btn-ghost" style={{ padding: '6px 10px', fontSize: 12 }}
                   onClick={() => setSecret(genSecret())}>↻ New</button>
               </div>
-              <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3 }}>
+              <div style={{ fontSize:12, color: 'var(--muted)', marginTop: 3 }}>
                 Both sides use this token to authenticate with each other.
               </div>
             </div>
@@ -1219,7 +1193,7 @@ const TunnelModal = ({ tunnel, servers, onClose, onSave, pushToast }) => {
           {/* ── Method-specific settings ── */}
           {method === 'backhaul' && (
             <div className="field" style={{ padding: '12px 14px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)' }}>
-              <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 10, color: 'var(--text-2)' }}>Backhaul settings</div>
+              <div style={{ fontSize:13, fontWeight: 600, marginBottom: 10, color: 'var(--text-2)' }}>Backhaul settings</div>
               <div className="field">
                 <label className="field-label">Transport protocol</label>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6,1fr)', gap: 5 }}>
@@ -1227,7 +1201,7 @@ const TunnelModal = ({ tunnel, servers, onClose, onSave, pushToast }) => {
                     const sel = bhTransport === t;
                     return (
                       <button key={t} onClick={() => setBhTransport(t)} style={{
-                        padding: '5px', borderRadius: 'var(--r-sm)', fontSize: 11, fontWeight: 600,
+                        padding: '5px', borderRadius: 'var(--r-sm)', fontSize:12, fontWeight: 600,
                         cursor: 'pointer', border: `1.5px solid ${sel ? 'var(--accent)' : 'var(--border)'}`,
                         background: sel ? 'var(--accent-tint)' : 'var(--surface)', color: sel ? 'var(--accent)' : 'var(--text-2)',
                       }}>{t.toUpperCase()}</button>
@@ -1258,20 +1232,20 @@ const TunnelModal = ({ tunnel, servers, onClose, onSave, pushToast }) => {
 
           {method === 'backhaul_premium' && (
             <div className="field" style={{ padding: '12px 14px', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)', display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-2)' }}>Backhaul Premium settings</div>
+              <div style={{ fontSize:13, fontWeight: 600, color: 'var(--text-2)' }}>Backhaul Premium settings</div>
 
               {/* IPX (ICMP/BIP raw-socket tunnel) toggle */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--r-md)' }}>
                 <div>
-                  <div style={{ fontSize: 12.5, fontWeight: 600 }}>IPX mode (ICMP / BIP bypass)</div>
-                  <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 1 }}>Tunnel over raw ICMP or BIP packets — bypasses TCP/UDP port filters</div>
+                  <div style={{ fontSize:13, fontWeight: 600 }}>IPX mode (ICMP / BIP bypass)</div>
+                  <div style={{ fontSize:12, color: 'var(--muted)', marginTop: 1 }}>Tunnel over raw ICMP or BIP packets — bypasses TCP/UDP port filters</div>
                 </div>
                 <div className={`switch ${bhpIpx ? 'on' : ''}`} onClick={() => setBhpIpx(v => !v)}/>
               </div>
 
               {bhpIpx ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px', border: '1px solid oklch(72% 0.20 315 / 0.4)', borderRadius: 'var(--r-md)', background: 'oklch(72% 0.20 315 / 0.05)' }}>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: 'oklch(72% 0.20 315)' }}>IPX configuration</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 12px', border: '1px solid color-mix(in srgb, var(--accent) 40%, transparent)', borderRadius: 'var(--r-md)', background: 'var(--accent-tint)' }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--accent)' }}>IPX configuration</div>
                   <div className="field">
                     <label className="field-label">Profile</label>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6,1fr)', gap: 4 }}>
@@ -1279,9 +1253,9 @@ const TunnelModal = ({ tunnel, servers, onClose, onSave, pushToast }) => {
                         const sel = bhpIpxProfile === p;
                         return (
                           <button key={p} onClick={() => setBhpIpxProfile(p)} style={{
-                            padding: '4px', borderRadius: 'var(--r-sm)', fontSize: 10.5, fontWeight: 700,
-                            cursor: 'pointer', border: `1.5px solid ${sel ? 'oklch(72% 0.20 315)' : 'var(--border)'}`,
-                            background: sel ? 'oklch(72% 0.20 315 / 0.15)' : 'var(--surface)', color: sel ? 'oklch(72% 0.20 315)' : 'var(--text-2)',
+                            padding: '4px', borderRadius: 'var(--r-sm)', fontSize:12, fontWeight: 700,
+                            cursor: 'pointer', border: `1.5px solid ${sel ? 'var(--accent)' : 'var(--border)'}`,
+                            background: sel ? 'var(--accent-tint)' : 'var(--surface)', color: sel ? 'var(--accent)' : 'var(--text-2)',
                           }}>{p.toUpperCase()}</button>
                         );
                       })}
@@ -1318,7 +1292,7 @@ const TunnelModal = ({ tunnel, servers, onClose, onSave, pushToast }) => {
                       const sel = bhpTransport === t;
                       return (
                         <button key={t} onClick={() => setBhpTransport(t)} style={{
-                          padding: '4px', borderRadius: 'var(--r-sm)', fontSize: 10.5, fontWeight: 600,
+                          padding: '4px', borderRadius: 'var(--r-sm)', fontSize:12, fontWeight: 600,
                           cursor: 'pointer', border: `1.5px solid ${sel ? 'var(--accent)' : 'var(--border)'}`,
                           background: sel ? 'var(--accent-tint)' : 'var(--surface)', color: sel ? 'var(--accent)' : 'var(--text-2)',
                         }}>{t.toUpperCase()}</button>
@@ -1331,7 +1305,7 @@ const TunnelModal = ({ tunnel, servers, onClose, onSave, pushToast }) => {
               {/* TLS (for wss/tls transports) */}
               {(bhpTransport === 'tls' || bhpTransport === 'tlsmux' || bhpTransport === 'wss' || bhpTransport === 'wssmux') && !bhpIpx && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 'var(--r-md)' }}>
-                  <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text-2)' }}>TLS</div>
+                  <div style={{ fontSize:12, fontWeight: 600, color: 'var(--text-2)' }}>TLS</div>
                   <div className="field">
                     <label className="field-label">SNI</label>
                     <input className="input mono" value={bhpTlsSni} onChange={e => setBhpTlsSni(e.target.value)} placeholder="domain.com"/>
@@ -1375,7 +1349,7 @@ const TunnelModal = ({ tunnel, servers, onClose, onSave, pushToast }) => {
                     const sel = bhpTuning === p;
                     return (
                       <button key={p} onClick={() => setBhpTuning(p)} style={{
-                        padding: '4px', borderRadius: 'var(--r-sm)', fontSize: 11, fontWeight: 600,
+                        padding: '4px', borderRadius: 'var(--r-sm)', fontSize:12, fontWeight: 600,
                         cursor: 'pointer', border: `1.5px solid ${sel ? 'var(--accent)' : 'var(--border)'}`,
                         background: sel ? 'var(--accent-tint)' : 'var(--surface)', color: sel ? 'var(--accent)' : 'var(--text-2)',
                       }}>{p}</button>
@@ -1424,7 +1398,7 @@ const TunnelModal = ({ tunnel, servers, onClose, onSave, pushToast }) => {
                   const sel = frpProto === p;
                   return (
                     <button key={p} onClick={() => setFrpProto(p)} style={{
-                      padding: '5px 10px', borderRadius: 'var(--r-sm)', fontSize: 11.5, fontWeight: 600,
+                      padding: '5px 10px', borderRadius: 'var(--r-sm)', fontSize:12, fontWeight: 600,
                       cursor: 'pointer', border: `1.5px solid ${sel ? 'var(--accent)' : 'var(--border)'}`,
                       background: sel ? 'var(--accent-tint)' : 'var(--surface)', color: sel ? 'var(--accent)' : 'var(--text-2)',
                     }}>{p.toUpperCase()}</button>
@@ -1441,7 +1415,7 @@ const TunnelModal = ({ tunnel, servers, onClose, onSave, pushToast }) => {
                   const sel = ratholeTransp === p;
                   return (
                     <button key={p} onClick={() => setRatholeTransp(p)} style={{
-                      padding: '5px 10px', borderRadius: 'var(--r-sm)', fontSize: 11.5, fontWeight: 600,
+                      padding: '5px 10px', borderRadius: 'var(--r-sm)', fontSize:12, fontWeight: 600,
                       cursor: 'pointer', border: `1.5px solid ${sel ? 'var(--accent)' : 'var(--border)'}`,
                       background: sel ? 'var(--accent-tint)' : 'var(--surface)', color: sel ? 'var(--accent)' : 'var(--text-2)',
                     }}>{p.toUpperCase()}</button>
@@ -1459,8 +1433,8 @@ const TunnelModal = ({ tunnel, servers, onClose, onSave, pushToast }) => {
               borderRadius: 'var(--r-md)',
             }}>
               <div>
-                <div style={{ fontSize: 12.5, fontWeight: 500 }}>Auto-create VLESS inbound</div>
-                <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
+                <div style={{ fontSize:13, fontWeight: 500 }}>Auto-create VLESS inbound</div>
+                <div style={{ fontSize:12, color: 'var(--muted)', marginTop: 2 }}>
                   Creates a VLESS/TCP inbound on port {inPort || '…'} with the IN server IP pre-filled
                 </div>
               </div>
@@ -1479,7 +1453,7 @@ const TunnelModal = ({ tunnel, servers, onClose, onSave, pushToast }) => {
           {selectedMethod.reverse && (
             <div style={{
               padding: '10px 14px', borderRadius: 'var(--r-md)', fontSize: 12, color: 'var(--text-2)',
-              background: 'oklch(70% 0.18 300 / 0.08)', border: '1px solid oklch(70% 0.18 300 / 0.3)',
+              background: 'var(--accent-tint)', border: '1px solid color-mix(in srgb, var(--accent) 30%, transparent)',
               lineHeight: 1.6,
             }}>
               <strong>Reverse tunnel</strong>: run the <em>Panel script first</em> (starts the server component on this panel server),
@@ -1491,7 +1465,7 @@ const TunnelModal = ({ tunnel, servers, onClose, onSave, pushToast }) => {
         <div className="modal-foot">
           <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
           <button className="btn btn-primary" onClick={save} disabled={saving || !name || !inPort || !outPort}>
-            <Icons.Check size={14}/> {saving ? 'Saving…' : (editing ? 'Save changes' : 'Create tunnel')}
+            <Icons.Check size={16}/> {saving ? 'Saving…' : (editing ? 'Save changes' : 'Create tunnel')}
           </button>
         </div>
       </div>

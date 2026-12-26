@@ -41,6 +41,9 @@ app.config['SQLALCHEMY_DATABASE_URI']     = 'sqlite:///panel.db'
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 app.config['REMEMBER_COOKIE_DURATION']    = timedelta(days=30)
 app.config['REMEMBER_COOKIE_HTTPONLY']    = True
+# Lax keeps the cookies out of cross-site POSTs, which is the panel's CSRF guard.
+app.config['REMEMBER_COOKIE_SAMESITE']    = 'Lax'
+app.config['SESSION_COOKIE_SAMESITE']     = 'Lax'
 app.config['PERMANENT_SESSION_LIFETIME']  = timedelta(days=30)
 
 db            = SQLAlchemy(app)
@@ -465,6 +468,7 @@ class Server(db.Model):
             'out_proxy_uuid':     s.get('out_proxy_uuid',  ''),
             'out_proxy_protocol': s.get('out_proxy_protocol', 'vless'),
             'out_proxy_token':    s.get('out_proxy_token', ''),
+            'ping_host':          s.get('ping_host', ''),
             'is_active_outbound': str(self.id) in [str(x) for x in active_ids],
         }
 
@@ -1016,6 +1020,31 @@ def _ip_country(ip):
     return code
 
 
+_visitor_countries = None
+
+
+def _visitor_country(ip):
+    """Country of somebody visiting the panel, from Xray's own geoip.dat when
+    there is no MaxMind database.
+
+    Only for visitors. A server's address says where its config is entered, not
+    where it comes out, so for those an honest "unknown" is better.
+    """
+    global _visitor_countries
+    code = _ip_country(ip)
+    if code or not ip:
+        return code
+    try:
+        if _visitor_countries is None:
+            from geoip_local import Countries
+            _visitor_countries = Countries(
+                os.path.join(_PANEL_DIR, 'bin', 'geoip.dat'),
+                os.path.join(_PANEL_DIR, 'instance', 'geoip.tab'))
+        return _visitor_countries.country(ip)
+    except Exception:
+        return None
+
+
 def _query_xray_stats(binary):
     """Run 'xray api statsquery', return:
       {'users': {email: {uplink, downlink}},
@@ -1488,12 +1517,15 @@ def build_config():
     # ── Per-inbound OUT proxy: build one outbound entry per unique out server ──
     # Each inbound that has out_server_id set gets its own routing rule pointing
     # to that server's Xray bridge.  Inbounds without out_server_id use direct.
-    _built_out_tags = {}   # server_id (str) → outbound tag
+    _built_out_tags = set()
 
-    def _ensure_out_proxy(srv_id_str):
+    def _ensure_out_proxy(srv_id_str, balanced=False):
         """Return the outbound tag for srv_id, building it into config if needed."""
-        if srv_id_str in _built_out_tags:
-            return _built_out_tags[srv_id_str]
+        # Balancer selectors match by prefix, so balanced copies carry a closing
+        # suffix: "out-proxy-1" on its own would also pick up "out-proxy-16".
+        tag = f"balanced-{srv_id_str}-end" if balanced else f"out-proxy-{srv_id_str}"
+        if tag in _built_out_tags:
+            return tag
         try:
             out_srv = db.session.get(Server, int(srv_id_str))
             if not out_srv:
@@ -1504,7 +1536,6 @@ def build_config():
             o_proto = s_out.get('out_proxy_protocol', 'vless')
             if not o_uuid:
                 return None
-            tag = f"out-proxy-{srv_id_str}"
             if o_proto == 'vmess':
                 outb = {
                     "tag": tag, "protocol": "vmess",
@@ -1513,6 +1544,16 @@ def build_config():
                         "users": [{"id": o_uuid, "alterId": 0, "level": 0}]
                     }]},
                     "streamSettings": {"network": "tcp"}
+                }
+            elif o_proto == 'shadowsocks':
+                # Carries UDP as UDP. VLESS and VMess put it inside a TCP stream,
+                # where one lost packet holds up every game packet behind it.
+                outb = {
+                    "tag": tag, "protocol": "shadowsocks",
+                    "settings": {"servers": [{
+                        "address": out_srv.ip, "port": o_port,
+                        "method": "chacha20-ietf-poly1305", "password": o_uuid
+                    }]}
                 }
             else:
                 outb = {
@@ -1524,10 +1565,22 @@ def build_config():
                     "streamSettings": {"network": "tcp"}
                 }
             config["outbounds"].append(outb)
-            _built_out_tags[srv_id_str] = tag
+            _built_out_tags.add(tag)
             return tag
         except Exception:
             return None
+
+    def _inbound_exit(ib_settings):
+        """Outbound tag this inbound's traffic must leave through.
+
+        An inbound bound to an out server never falls back to `direct`: a
+        missing or half-configured server blocks it instead, because leaving
+        from the panel server would silently show the wrong country.
+        """
+        srv_id = str(ib_settings.get('out_server_id', '') or '').strip()
+        if not srv_id:
+            return 'direct'
+        return _ensure_out_proxy(srv_id) or 'blocked'
 
     # ── Device limit ──────────────────────────────────────────────────────────
     # Addresses past the account's ip_limit, worked out from the access log by
@@ -1543,6 +1596,7 @@ def build_config():
 
     # ── Access control: server IP is always implicitly allowed in whitelists ──
     _server_ip = get_setting('server_ip', '0.0.0.0')
+    _WHITELIST_DNS = {"8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1"}
 
     # ── User-level access rules (processed first — most specific, highest priority) ──
     # Rules use user email (= uuid) so they apply regardless of which inbound is used.
@@ -1574,8 +1628,20 @@ def build_config():
                     })
 
             elif _u_mode == 'whitelist':
-                # Auto-include server IP, loopback, and public DNS so apps can resolve hostnames
-                _effective_ips = list({_server_ip, "127.0.0.1", "8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1"} | set(_u_ips))
+                # Auto-include server IP and public DNS so apps can resolve hostnames
+                _effective_ips = sorted(({_server_ip} | _WHITELIST_DNS | set(_u_ips)) - {'0.0.0.0'})
+                # Inbounds with their own exit keep it for the allowed targets too
+                for _x in _u.inbounds:
+                    _x_exit = _inbound_exit(_x.get_settings()) if _x.enabled else 'direct'
+                    if _x_exit == 'direct':
+                        continue
+                    for _key, _targets in (('domain', _u_domains),
+                                           ('ip', sorted(_WHITELIST_DNS | set(_u_ips)))):
+                        if _targets:
+                            config["routing"]["rules"].append({
+                                "type": "field", "user": [_u.uuid], "inboundTag": [_x.tag],
+                                _key: _targets, "outboundTag": _x_exit
+                            })
                 if _u_domains:
                     config["routing"]["rules"].append({
                         "type": "field", "user": [_u.uuid],
@@ -1590,6 +1656,7 @@ def build_config():
                     "type": "field", "user": [_u.uuid], "outboundTag": "blocked"
                 })
 
+    _default_exit_tags = []   # inbounds with no out server of their own
     for ib in _enabled_inbounds:
         s      = ib.get_settings()
         proto  = ib.protocol.lower()
@@ -1617,6 +1684,10 @@ def build_config():
                 if u.ip_limit and u.ip_limit > 0:
                     entry["limitIp"] = u.ip_limit
                 clients.append(entry)
+            elif proto == 'shadowsocks' and s.get('ss_per_user'):
+                clients.append({
+                    "method": s.get("method", "chacha20-ietf-poly1305"),
+                    "password": u.uuid, "email": u.uuid, "level": 0})
 
         # ── Build protocol-level inbound object ──
         if proto == 'vless':
@@ -1628,6 +1699,11 @@ def build_config():
         elif proto == 'trojan':
             inb = {"listen": listen, "port": ib.port, "protocol": "trojan", "tag": ib.tag,
                    "settings": {"clients": clients}}
+        elif proto == 'shadowsocks' and s.get('ss_per_user'):
+            # A password each, so traffic is counted and an expired account
+            # is cut off like on any other inbound.
+            inb = {"listen": listen, "port": ib.port, "protocol": "shadowsocks", "tag": ib.tag,
+                   "settings": {"clients": clients, "network": "tcp,udp"}}
         elif proto == 'shadowsocks':
             inb = {"listen": listen, "port": ib.port, "protocol": "shadowsocks", "tag": ib.tag,
                    "settings": {"method":   s.get("method", "chacha20-ietf-poly1305"),
@@ -1817,16 +1893,17 @@ def build_config():
                     })
 
             elif _ib_mode == 'whitelist':
-                # Auto-include server IP, loopback, and public DNS so apps can resolve hostnames
-                _effective_ips = list({_server_ip, "127.0.0.1", "8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1"} | set(_ib_ips))
+                # Auto-include server IP and public DNS so apps can resolve hostnames
+                _effective_ips = sorted(({_server_ip} | _WHITELIST_DNS | set(_ib_ips)) - {'0.0.0.0'})
+                _ib_exit = _inbound_exit(s)
                 if _ib_domains:
                     config["routing"]["rules"].append({
                         "type": "field", "inboundTag": [ib.tag],
-                        "domain": _ib_domains, "outboundTag": "direct"
+                        "domain": _ib_domains, "outboundTag": _ib_exit
                     })
                 config["routing"]["rules"].append({
                     "type": "field", "inboundTag": [ib.tag],
-                    "ip": _effective_ips, "outboundTag": "direct"
+                    "ip": _effective_ips, "outboundTag": _ib_exit
                 })
                 # Block all remaining traffic from this inbound
                 config["routing"]["rules"].append({
@@ -1834,23 +1911,51 @@ def build_config():
                 })
 
         # ── Per-inbound out-proxy routing rule ──
-        out_srv_id = str(s.get('out_server_id', '') or '').strip()
-        if out_srv_id:
-            out_tag = _ensure_out_proxy(out_srv_id)
-            if out_tag:
-                config["routing"]["rules"].append({
-                    "type": "field",
-                    "inboundTag": [ib.tag],
-                    "outboundTag": out_tag
-                })
+        ib_exit = _inbound_exit(s)
+        if ib_exit != 'direct':
+            config["routing"]["rules"].append({
+                "type": "field",
+                "inboundTag": [ib.tag],
+                "outboundTag": ib_exit
+            })
+        else:
+            _default_exit_tags.append(ib.tag)
 
-    # Private IP rule goes LAST so per-inbound out-proxy rules take priority.
-    # Xray evaluates rules in order — first match wins.
+    # Private IP rule goes after the per-inbound out-proxy rules (their bridges
+    # block private ranges themselves).  Xray evaluates rules in order — first
+    # match wins.  Blocked, not direct: `direct` would let any VPN user reach
+    # services that only listen on this server's loopback or LAN.
     config["routing"]["rules"].append(
-        {"type": "field", "ip": ["geoip:private"], "outboundTag": "direct"}
+        {"type": "field", "ip": ["geoip:private"], "outboundTag": "blocked"}
     )
 
+    # ── Active outbounds: the exit for inbounds without an out server ─────────
+    active_ids = [i for i in _active_outbound_ids() if _ensure_out_proxy(i)]
+    if active_ids and _default_exit_tags:
+        rule = {"type": "field", "inboundTag": _default_exit_tags}
+        if len(active_ids) == 1:
+            rule["outboundTag"] = _ensure_out_proxy(active_ids[0])
+        else:
+            config["routing"]["balancers"] = [{
+                "tag": "out-balancer",
+                "selector": [_ensure_out_proxy(i, balanced=True) for i in active_ids],
+            }]
+            rule["balancerTag"] = "out-balancer"
+        config["routing"]["rules"].append(rule)
+
     return config
+
+
+def _active_outbound_ids():
+    """IDs (str) of the servers switched on with Activate on the Servers page."""
+    try:
+        ids = [str(x) for x in json.loads(get_setting('active_outbound_server_ids', '[]'))]
+    except Exception:
+        ids = []
+    if not ids:
+        single = str(get_setting('active_outbound_server_id', '') or '').strip()
+        ids = [single] if single else []
+    return list(dict.fromkeys(ids))
 
 
 def _log_reader(proc):
@@ -1870,14 +1975,68 @@ def _log_reader(proc):
         pass
 
 
-def xray_start():
-    global xray_process, _stats_snapshot
+_running_config = None   # the config the live Xray process was started with
+_xray_started_at = None  # when that process was started
+
+
+def _xray_log(line):
+    xray_log_buf.append({'ts': datetime.now(timezone.utc).strftime('%H:%M:%S'), 'line': line})
+
+
+def _xray_config_problem(cfg):
+    """Ask Xray itself whether it would load cfg. Returns its error, or None."""
+    import tempfile
+    binary = get_setting('xray_binary', DEFAULT_BIN)
+    if not os.path.isfile(binary):
+        return None
+    path = None
+    try:
+        fd, path = tempfile.mkstemp(suffix='.json', prefix='xray-check-')
+        with os.fdopen(fd, 'w') as f:
+            json.dump(cfg, f)
+        res = subprocess.run([binary, 'run', '-test', '-c', path],
+                             capture_output=True, text=True, timeout=30)
+        if res.returncode == 0:
+            return None
+        lines = ((res.stdout or '') + (res.stderr or '')).strip().splitlines()
+        return lines[-1][-400:] if lines else f'exit code {res.returncode}'
+    except Exception as e:
+        _xray_log(f'[panel] config check could not run: {e}')
+        return None
+    finally:
+        if path:
+            try: os.unlink(path)
+            except OSError: pass
+
+
+def _reject_unloadable_config():
+    """Try the pending (uncommitted) change against Xray before saving it.
+
+    Returns an error response after rolling back, or None when it is fine. One
+    bad geosite name would otherwise stop Xray for every user.
+    """
+    db.session.flush()
+    problem = _xray_config_problem(build_config())
+    if not problem:
+        return None
+    db.session.rollback()
+    return jsonify({'error': f'Xray rejected this change, nothing was saved: {problem}'}), 400
+
+
+def xray_start(cfg=None):
+    """Start Xray. Pass cfg only when it has already been checked."""
+    global xray_process, _stats_snapshot, _running_config, _xray_started_at
     if xray_process and xray_process.poll() is None:
         return False, "Already running"
     binary = get_setting('xray_binary', DEFAULT_BIN)
     if not os.path.isfile(binary):
         return False, f"Binary not found: {binary!r} — set the correct path in Settings → Xray Control"
-    cfg = build_config()
+    if cfg is None:
+        cfg = build_config()
+        problem = _xray_config_problem(cfg)
+        if problem:
+            _xray_log(f'[panel] config rejected: {problem}')
+            return False, f'Config rejected by Xray: {problem}'
     with open(CONFIG_FILE, 'w') as f:
         json.dump(cfg, f, indent=2)
     try:
@@ -1890,6 +2049,12 @@ def xray_start():
         threading.Thread(target=_log_reader, args=(xray_process,), daemon=True).start()
         xray_log_buf.append({'ts': datetime.now(timezone.utc).strftime('%H:%M:%S'),
                               'line': f'[panel] xray started — PID {xray_process.pid}'})
+        # A port that is already taken only shows up once Xray tries to bind it
+        time.sleep(0.7)
+        if xray_process.poll() is not None:
+            return False, f'Xray exited right after starting (code {xray_process.returncode}) — see the log'
+        _running_config = cfg
+        _xray_started_at = time.time()
         return True, f"Started (PID {xray_process.pid})"
     except Exception as e:
         xray_log_buf.append({'ts': datetime.now(timezone.utc).strftime('%H:%M:%S'),
@@ -1898,7 +2063,8 @@ def xray_start():
 
 
 def xray_stop():
-    global xray_process
+    global xray_process, _running_config
+    _running_config = None
     if xray_process and xray_process.poll() is None:
         xray_process.terminate()
         try: xray_process.wait(timeout=5)
@@ -1943,17 +2109,32 @@ def write_users_file():
         pass
 
 
+_apply_lock = threading.RLock()
+
+
 def apply_config():
-    cfg = build_config()
-    with open(CONFIG_FILE, 'w') as f:
-        json.dump(cfg, f, indent=2)
-    write_users_file()
-    status, _ = xray_status()
-    if status == 'running':
-        xray_stop()
-        ok, msg = xray_start()
-        return ok, 'restarted' if ok else msg
-    return True, 'config_updated'
+    """Rebuild the config and restart Xray, but only when that is needed and safe.
+
+    A restart drops every connected user, so an identical config leaves the
+    process alone, and one Xray would refuse to load never replaces a working one.
+    """
+    with _apply_lock:
+        cfg = build_config()
+        write_users_file()
+        status, _ = xray_status()
+        if status == 'running' and cfg == _running_config:
+            return True, 'unchanged'
+        problem = _xray_config_problem(cfg)
+        if problem:
+            _xray_log(f'[panel] new config rejected, keeping the running one: {problem}')
+            return False, f'Config rejected by Xray: {problem}'
+        if status == 'running':
+            xray_stop()
+            ok, msg = xray_start(cfg)
+            return ok, 'restarted' if ok else msg
+        with open(CONFIG_FILE, 'w') as f:
+            json.dump(cfg, f, indent=2)
+        return True, 'config_updated'
 
 
 def xray_status():
@@ -2049,7 +2230,7 @@ def _build_link(user, ib, s, server_ip):
     elif proto == 'shadowsocks':
         import base64 as _b64
         method = s.get('method', 'chacha20-ietf-poly1305')
-        pwd    = s.get('password', '')
+        pwd    = user.uuid if s.get('ss_per_user') else s.get('password', '')
         cred   = _b64.urlsafe_b64encode(f"{method}:{pwd}".encode()).decode().rstrip('=')
         return f"ss://{cred}@{addr}:{port}#{_quote(link_name)}"
 
@@ -2058,6 +2239,58 @@ def _build_link(user, ib, s, server_ip):
 
 # ── Auth routes ───────────────────────────────────────────────────────────────
 
+LOGIN_WINDOW_SEC   = 600   # failures older than this are forgotten
+LOGIN_MAX_FAILS    = 8     # per account and address
+LOGIN_MAX_FAILS_IP = 60    # per address, whatever the account
+
+_login_fails      = {}     # key → deque of failure times
+_login_fails_lock = threading.Lock()
+
+
+def _login_keys(kind, name):
+    # remote_addr on purpose: X-Forwarded-For is whatever the caller says it is.
+    ip   = request.remote_addr or ''
+    keys = [((kind, ip, (name or '').lower()[:80]), LOGIN_MAX_FAILS)]
+    # Everyone behind our own tunnel or nginx arrives from loopback, so a
+    # per-address cap there would lock all of them out together.
+    if ip not in ('127.0.0.1', '::1'):
+        keys.append(((kind, ip), LOGIN_MAX_FAILS_IP))
+    return keys
+
+
+def _login_wait_seconds(kind, name):
+    """Seconds this caller must wait before another attempt (0 = may try now)."""
+    now, wait = time.monotonic(), 0
+    with _login_fails_lock:
+        for key, cap in _login_keys(kind, name):
+            hits = _login_fails.get(key)
+            while hits and now - hits[0] > LOGIN_WINDOW_SEC:
+                hits.popleft()
+            if hits and len(hits) >= cap:
+                wait = max(wait, int(LOGIN_WINDOW_SEC - (now - hits[0])) + 1)
+    return wait
+
+
+def _login_failed(kind, name):
+    now = time.monotonic()
+    with _login_fails_lock:
+        if len(_login_fails) > 5000:
+            for key in [k for k, h in _login_fails.items() if not h or now - h[-1] > LOGIN_WINDOW_SEC]:
+                del _login_fails[key]
+        for key, cap in _login_keys(kind, name):
+            _login_fails.setdefault(key, deque(maxlen=cap)).append(now)
+
+
+def _login_succeeded(kind, name):
+    with _login_fails_lock:
+        _login_fails.pop(_login_keys(kind, name)[0][0], None)
+
+
+def _login_page():
+    return render_template('login.html', v=_static_version(),
+                           brand=get_setting('workspace_name', 'Sentinelle') or 'Sentinelle')
+
+
 @app.route('/login', methods=['GET', 'POST'])
 def login():
     if current_user.is_authenticated:
@@ -2065,13 +2298,20 @@ def login():
     if session.get('_reseller_role') == 'reseller' and session.get('_reseller_id'):
         return redirect(url_for('index'))
     if request.method == 'POST':
-        a = Admin.query.filter_by(username=request.form.get('username', '').strip()).first()
+        name = request.form.get('username', '').strip()
+        wait = _login_wait_seconds('panel', name)
+        if wait:
+            flash(f'Too many failed attempts. Try again in {wait // 60 + 1} minutes.', 'error')
+            return _login_page(), 429
+        a = Admin.query.filter_by(username=name).first()
         if a and a.check_password(request.form.get('password', '')):
+            _login_succeeded('panel', name)
             login_user(a, remember=True)
             return redirect(url_for('index'))
         # Try reseller login
-        r = Reseller.query.filter_by(username=request.form.get('username', '').strip()).first()
+        r = Reseller.query.filter_by(username=name).first()
         if r and r.check_password(request.form.get('password', '')):
+            _login_succeeded('panel', name)
             if not r.active:
                 flash('Account suspended', 'error')
             else:
@@ -2079,8 +2319,10 @@ def login():
                 session['_reseller_id'] = r.id
                 session.permanent = True
                 return redirect(url_for('index'))
+        else:
+            _login_failed('panel', name)
         flash('Invalid credentials', 'error')
-    return render_template('login.html')
+    return _login_page()
 
 
 @app.route('/logout')
@@ -2437,7 +2679,314 @@ def api_dashboard():
         'activity':         activity,
         'admin_list':       admin_list,
         'reseller_list':    reseller_list,
+        'resellers':        Reseller.query.count(),
+        'online_users':     _online_count(),
     })
+
+
+def _online_count():
+    cutoff = _utcnow() - timedelta(minutes=ONLINE_WINDOW_MIN)
+    return sum(1 for info in list(_user_last_seen.values()) if info['ts'] >= cutoff)
+
+
+# ── Overview: live routes, load and what needs attention ──────────────────────
+
+def _traffic_buckets(span_s, points):
+    """Traffic of the last span_s seconds, added up into equal slices.
+
+    Slices without a record count as zero, so the time axis stays true when the
+    panel was off for a while. Returns (slice start as epoch seconds, down, up).
+    """
+    step  = max(1, span_s // points)
+    end   = int(datetime.now(timezone.utc).timestamp())
+    start = end - step * points
+    slot  = (db.cast(db.func.strftime('%s', TrafficRecord.ts), db.Integer) - start) / step
+    slot  = db.cast(slot, db.Integer)
+    rows  = db.session.query(slot, db.func.sum(TrafficRecord.down_gb), db.func.sum(TrafficRecord.up_gb)) \
+        .filter(TrafficRecord.ts >= datetime.fromtimestamp(start, timezone.utc).replace(tzinfo=None)) \
+        .group_by(slot).all()
+    down, up = [0.0] * points, [0.0] * points
+    for i, d, u in rows:
+        i = min(points - 1, max(0, int(i or 0)))
+        down[i] += float(d or 0)
+        up[i]   += float(u or 0)
+    return ([start + i * step for i in range(points)],
+            [round(v, 4) for v in down], [round(v, 4) for v in up])
+
+
+_PING_HOST_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9.:-]{0,252}')
+
+# https://www.cloudflare.com/ips-v4
+_CLOUDFLARE_NETS = [ipaddress.ip_network(n) for n in (
+    '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22',
+    '141.101.64.0/18', '108.162.192.0/18', '190.93.240.0/20', '188.114.96.0/20',
+    '197.234.240.0/22', '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13',
+    '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22')]
+
+
+def _is_public_ip(value):
+    try:
+        return ipaddress.ip_address(value).is_global
+    except ValueError:
+        return False
+
+
+def _set_ping_host(server, data):
+    """Store the optional ping address from a request. Returns an error or None."""
+    if 'ping_host' not in data:
+        return None
+    host = str(data.get('ping_host') or '').strip()
+    if host and not _PING_HOST_RE.fullmatch(host):
+        return 'Ping address must be an IP or a host name'
+    st = server.get_settings()
+    st['ping_host'] = host
+    server.set_settings(st)
+    return None
+
+
+def _server_ping_host(server):
+    """Address whose ping stands for this server, or '' when none is known.
+
+    A server behind a tunnel is stored as 127.0.0.1 or a private address, and
+    pinging that would measure this machine, not the way to the server.
+    """
+    host = (server.get_settings().get('ping_host') or '').strip()
+    if host:
+        return host
+    return server.ip if _is_public_ip(server.ip) or not re.fullmatch(r'[0-9a-fA-F.:]+', server.ip or '-') else ''
+
+
+def _ping_ms(host):
+    """Average round trip to host in ms, or None when it does not answer."""
+    if not host or not _PING_HOST_RE.fullmatch(host):
+        return None
+    try:
+        out = subprocess.run(['ping', '-n', '-q', '-c', '5', '-i', '0.2', '-W', '1', host],
+                             capture_output=True, text=True, timeout=8).stdout
+    except Exception:
+        return None
+    m = re.search(r'= [\d.]+/([\d.]+)/', out)
+    return round(float(m.group(1)), 1) if m else None
+
+
+def _tcp_open(host, port):
+    import socket
+    try:
+        socket.create_connection((host, port), timeout=3).close()
+        return True
+    except OSError:
+        return False
+
+
+def _entry_kind(addr, hub_ip, known):
+    """What a client meets first when an inbound's links use addr.
+
+    Returns None for this server itself, ('cloudflare', None) or ('relay', cc).
+    """
+    import socket
+    addr = (addr or '').strip()
+    if not addr or addr == hub_ip:
+        return None
+    ip = addr
+    try:
+        ipaddress.ip_address(addr)
+    except ValueError:
+        try:
+            ip = socket.gethostbyname(addr)
+        except OSError:
+            return None
+    if ip == hub_ip or not _is_public_ip(ip):
+        return None
+    if any(ipaddress.ip_address(ip) in n for n in _CLOUDFLARE_NETS if ':' not in ip):
+        return ('cloudflare', None)
+    return ('relay', known.get(ip) or _ip_country(ip) or '')
+
+
+_probe_cache = {}   # key → (checked at, value)
+_PROBE_TTL   = 60
+
+
+def _probe_many(jobs):
+    """Run {key: callable} at once, reusing answers younger than _PROBE_TTL."""
+    from concurrent.futures import ThreadPoolExecutor
+    now  = time.time()
+    todo = {k: f for k, f in jobs.items()
+            if k not in _probe_cache or now - _probe_cache[k][0] > _PROBE_TTL}
+    if todo:
+        with ThreadPoolExecutor(max_workers=min(12, len(todo))) as pool:
+            for k, fut in {k: pool.submit(f) for k, f in todo.items()}.items():
+                _probe_cache[k] = (time.time(), fut.result())
+    return {k: _probe_cache[k][1] for k in jobs}
+
+
+def _collect_routes():
+    """How each inbound's traffic travels, with the pings this server can measure."""
+    hub_ip  = get_setting('server_ip', '')
+    servers = {str(s.id): s for s in Server.query.all()}
+    known   = {}
+    for s in servers.values():
+        if _is_public_ip(s.ip):
+            known.setdefault(s.ip, (s.code or '').upper())
+    active  = [i for i in _active_outbound_ids() if i in servers]
+    jobs, found = {}, []
+    for ib in Inbound.query.all():
+        st     = ib.get_settings()
+        out_id = str(st.get('out_server_id') or '').strip() or (active[0] if active else '')
+        srv    = servers.get(out_id)
+        addr   = (st.get('server_addr') or '').strip()
+        # Only a full port-to-port relay changes where a client enters, so an
+        # address of this same server is not one.
+        r = {'id': ib.id, 'tag': ib.tag, 'enabled': bool(ib.enabled), 'users': len(ib.users),
+             'country': (st.get('country') or '').upper(), '_addr': addr, '_exit': None}
+        jobs[('entry', addr)] = lambda a=addr: _entry_kind(a, hub_ip, known)
+        if _is_public_ip(addr) and addr != hub_ip:
+            jobs[('ping', addr)] = lambda a=addr: _ping_ms(a)
+        if out_id:
+            r['_exit'] = out_id
+            if srv:
+                cfg  = srv.get_settings()
+                host = _server_ping_host(srv)
+                try:    port = int(cfg.get('out_proxy_port', 10001))
+                except (TypeError, ValueError): port = 0
+                r['_host'], r['_port'] = host, (srv.ip, port)
+                r['exit'] = {'name': srv.name, 'cc': (srv.code or '').upper()}
+                if host:
+                    jobs[('ping', host)] = lambda h=host: _ping_ms(h)
+                jobs[('tcp', srv.ip, port)] = lambda a=srv.ip, p=port: _tcp_open(a, p)
+        found.append(r)
+    got = _probe_many(jobs)
+    for r in found:
+        entry = got[('entry', r['_addr'])]
+        r['entry'] = {'kind': entry[0], 'cc': entry[1]} if entry else None
+        r['entry_ms'] = got.get(('ping', r['_addr'])) if entry and entry[0] == 'relay' else None
+        r['exit_ms'], r['ok'] = None, True
+        if r['_exit']:
+            r['ok'] = 'exit' in r and got[('tcp',) + r['_port']]
+            if r.get('_host'):
+                r['exit_ms'] = got.get(('ping', r['_host']))
+        for k in ('_addr', '_exit', '_host', '_port'):
+            r.pop(k, None)
+    return found, (_ip_country(hub_ip) or 'TR')
+
+
+@app.route('/api/routes')
+@superadmin_required
+def api_routes():
+    routes, hub_cc = _collect_routes()
+    me = _visitor_country(_client_request_ip())
+    return jsonify({'routes': routes, 'hub_cc': hub_cc if hub_cc != 'LAN' else 'TR',
+                    'me_cc': me if me != 'LAN' else None})
+
+
+def _machine_load():
+    """CPU, memory and disk use of this server in percent (None where unknown)."""
+    import shutil
+    cpu = mem = None
+    try:
+        cpu = min(100, round(os.getloadavg()[0] / (os.cpu_count() or 1) * 100))
+    except (AttributeError, OSError):
+        pass
+    try:
+        info = dict(l.split(':', 1) for l in open('/proc/meminfo'))
+        kb   = lambda k: int(info[k].split()[0])
+        mem  = round(100 - kb('MemAvailable') / kb('MemTotal') * 100)
+    except (OSError, KeyError, ValueError, ZeroDivisionError):
+        pass
+    d = shutil.disk_usage(_PANEL_DIR)
+    return {'cpu': cpu, 'mem': mem, 'disk': round(d.used / d.total * 100)}
+
+
+def _cert_days_left(path):
+    """Days until the certificate file expires, or None when it cannot be read."""
+    import ssl
+    try:
+        info = ssl._ssl._test_decode_cert(path)
+        return int((ssl.cert_time_to_seconds(info['notAfter']) - time.time()) // 86400)
+    except Exception:
+        return None
+
+
+def _needs_attention(load):
+    """Things worth an admin's look, most urgent first."""
+    now, items = _utcnow(), []
+    add = lambda left, kind, title, detail, tag='': items.append(
+        {'left': left, 'kind': kind, 'title': title, 'detail': detail, 'tag': tag})
+    if load['disk'] >= 85:
+        add(0, 'disk', 'Disk is almost full', f"{load['disk']}% used")
+    seen = {}
+    for ib in Inbound.query.filter_by(enabled=True).all():
+        st = ib.get_settings()
+        if st.get('tls_type') == 'tls' and st.get('cert_file'):
+            seen.setdefault(st['cert_file'], []).append(ib.tag)
+    for path, tags in seen.items():
+        days = _cert_days_left(path)
+        if days is not None and days <= 30:
+            add(days, 'cert', 'Certificate ends', ', '.join(tags))
+    soon = User.query.filter(User.status == 'active', User.expires.isnot(None),
+                             User.expires <= now + timedelta(days=3)).order_by(User.expires).all()
+    for u in soon[:4]:
+        add(max(0, (u.expires - now).days), 'user', f'{u.name} ends',
+            _safe_reseller_username(u.reseller_id) or 'Admin', u.name)
+    full = User.query.filter(User.status == 'active', User.traffic_limit > 0,
+                             User.traffic_used >= User.traffic_limit * 0.9) \
+        .order_by((User.traffic_used / User.traffic_limit).desc()).all()
+    for u in full[:4]:
+        add(1, 'quota', f'{u.name} is almost out of data',
+            f'{max(0.0, u.traffic_limit - u.traffic_used):.1f} GB left', u.name)
+    ver  = {p: (get_setting(f'client_{p}_version', '') or '').strip()
+            for p in ('android', 'windows', 'linux', 'macos')}
+    ver  = {p: v for p, v in ver.items() if v}
+    rank = lambda v: [int(x) for x in re.findall(r'\d+', v)]
+    if ver:
+        top = max(ver.values(), key=rank)
+        old = [p for p, v in ver.items() if rank(v) < rank(top)]
+        if old:
+            names = {'android': 'Android', 'windows': 'Windows', 'linux': 'Linux', 'macos': 'macOS'}
+            add(30, 'app', ' and '.join(names[p] for p in old) + ' app is behind',
+                f'{ver[old[0]]}, newest is {top}')
+    items.sort(key=lambda x: x['left'])
+    return items
+
+
+@app.route('/api/overview')
+@superadmin_required
+def api_overview():
+    """Live numbers for the superadmin dashboard."""
+    status, _ = xray_status()
+    _, down, up = _traffic_buckets(7 * 86400, 7)
+    load = _machine_load()
+    return jsonify({
+        'xray_running': status == 'running',
+        'uptime_s':     int(time.time() - _xray_started_at) if status == 'running' and _xray_started_at else None,
+        'days':         {'down': down, 'up': up},
+        'load':         load,
+        'needs':        _needs_attention(load)[:6],
+    })
+
+
+@app.route('/api/search')
+@reseller_or_admin_required
+def api_search():
+    """Users, inbounds and servers matching q, within what the caller may see."""
+    q = (request.args.get('q') or '').strip()
+    if len(q) < 2:
+        return jsonify({'results': []})
+    like = '%' + q.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
+    has  = lambda col: col.ilike(like, escape='\\')
+    uq   = User.query.filter(db.or_(has(User.name), has(User.email)))
+    rid, aid = _get_reseller_id(), _get_admin_id()
+    if rid is not None:
+        uq = uq.filter_by(reseller_id=rid)
+    elif aid is not None:
+        uq = uq.filter(User.reseller_id.in_([r.id for r in Reseller.query.filter_by(admin_id=aid).all()]))
+    out = [{'kind': 'user', 'title': u.name, 'detail': u.email or '', 'page': 'users'}
+           for u in uq.order_by(User.name).limit(6).all()]
+    if _is_superadmin():
+        out += [{'kind': 'inbound', 'title': i.tag, 'detail': f'{i.protocol.upper()}, port {i.port}', 'page': 'inbounds'}
+                for i in Inbound.query.filter(has(Inbound.tag)).limit(4).all()]
+        out += [{'kind': 'server', 'title': v.name, 'detail': v.region, 'page': 'servers'}
+                for v in Server.query.filter(db.or_(has(Server.name), has(Server.ip))).limit(4).all()]
+    return jsonify({'results': out})
 
 
 # ── API — Users ───────────────────────────────────────────────────────────────
@@ -2659,50 +3208,91 @@ def api_create_user():
     return jsonify({'user': u.to_dict(), 'xray': apply_msg}), 201
 
 
+def _edit_lock_denied():
+    """Return 403 when the acting reseller/admin has been locked, else None."""
+    rid, aid = _get_reseller_id(), _get_admin_id()
+    if rid is not None:
+        r = db.session.get(Reseller, rid)
+        if r and r.locked:
+            return jsonify({'error': 'Editing users is locked for this reseller.'}), 403
+    if aid is not None:
+        a = db.session.get(Admin, aid)
+        if a and a.locked:
+            return jsonify({'error': 'Editing users is locked for this admin.'}), 403
+    return None
+
+
+def _traffic_limit_problem(u, new_limit):
+    """Why this user's reseller may not grant new_limit GB, or None if it may."""
+    reseller = db.session.get(Reseller, u.reseller_id) if u.reseller_id is not None else None
+    if not reseller or reseller.data_limit_gb <= 0:
+        return None
+    if new_limit <= 0:
+        return 'Cannot assign unlimited traffic to a user — reseller has a data limit. Please set a specific traffic value.'
+    # Only check capacity when the allocation is being increased
+    if new_limit > (u.traffic_limit or 0):
+        extra = new_limit - (u.traffic_limit or 0)
+        if reseller.total_allocated_gb() + extra > reseller.data_limit_gb:
+            remaining = max(0.0, reseller.data_limit_gb - reseller.total_allocated_gb())
+            return f'Allocated traffic limit reached — only {remaining:.2f} GB remaining of {reseller.data_limit_gb} GB'
+        if reseller.total_used_gb() >= reseller.used_limit_gb:
+            return f'Used traffic limit reached — {reseller.total_used_gb():.2f} GB consumed of {reseller.used_limit_gb} GB'
+    return None
+
+
+def _traffic_reset_problem(u):
+    """Why the acting reseller may not reset this user's usage, or None."""
+    if _get_reseller_id() is not None and u.reseller_id is not None:
+        reseller = db.session.get(Reseller, u.reseller_id)
+        if reseller and reseller.total_used_gb() >= reseller.used_limit_gb:
+            return 'Used traffic limit reached — cannot reset user traffic. Contact your admin to purchase more traffic.'
+    return None
+
+
+def _activation_problem(u):
+    """Why this user may not become active under its reseller, or None."""
+    if u.status == 'active' or u.reseller_id is None:
+        return None
+    reseller = db.session.get(Reseller, u.reseller_id)
+    if reseller:
+        active_now = User.query.filter_by(reseller_id=u.reseller_id, status='active').count()
+        if active_now >= reseller.active_user_count:
+            return f'Active user limit reached ({reseller.active_user_count} max active users)'
+    return None
+
+
 @app.route('/api/users/<int:uid>', methods=['PUT'])
 @reseller_or_admin_required
 def api_update_user(uid):
     u = User.query.get_or_404(uid)
-    deny = _check_user_ownership(u)
+    deny = _check_user_ownership(u) or _edit_lock_denied()
     if deny: return deny
     d = request.json or {}
-    # ── Check edit lock ──────────────────────────────────────────────────────
-    _acting_rid = _get_reseller_id()
-    _acting_aid = _get_admin_id()
-    if _acting_rid is not None:
-        _rl = db.session.get(Reseller, _acting_rid)
-        if _rl and _rl.locked:
-            return jsonify({'error': 'Editing users is locked for this reseller.'}), 403
-    if _acting_aid is not None:
-        _al = db.session.get(Admin, _acting_aid)
-        if _al and _al.locked:
-            return jsonify({'error': 'Editing users is locked for this admin.'}), 403
+    scoped = _get_reseller_id() is not None or _get_admin_id() is not None
+    if scoped and d.get('status') == 'active':
+        problem = _activation_problem(u)
+        if problem:
+            return jsonify({'error': problem}), 400
     if 'name'          in d: u.name          = d['name']
     if 'email'         in d: u.email         = d['email'] or None
     if 'status'        in d: u.status        = d['status']
     if 'traffic_limit' in d:
         new_limit = float(d['traffic_limit'])
-        if u.reseller_id is not None:
-            reseller = db.session.get(Reseller, u.reseller_id)
-            if reseller and reseller.data_limit_gb > 0:
-                if new_limit <= 0:
-                    return jsonify({'error': 'Cannot assign unlimited traffic to a user — reseller has a data limit. Please set a specific traffic value.'}), 400
-                # Only check capacity when the allocation is being increased
-                if new_limit > (u.traffic_limit or 0):
-                    extra = new_limit - (u.traffic_limit or 0)
-                    if reseller.total_allocated_gb() + extra > reseller.data_limit_gb:
-                        remaining = max(0.0, reseller.data_limit_gb - reseller.total_allocated_gb())
-                        return jsonify({'error': f'Allocated traffic limit reached — only {remaining:.2f} GB remaining of {reseller.data_limit_gb} GB'}), 400
-                    if reseller.total_used_gb() >= reseller.used_limit_gb:
-                        return jsonify({'error': f'Used traffic limit reached — {reseller.total_used_gb():.2f} GB consumed of {reseller.used_limit_gb} GB'}), 400
+        problem = _traffic_limit_problem(u, new_limit)
+        if problem:
+            db.session.rollback()
+            return jsonify({'error': problem}), 400
         u.traffic_limit = new_limit
     if 'traffic_used' in d:
-        # Resellers cannot reset user traffic when their used limit is reached
-        if _get_reseller_id() is not None and u.reseller_id is not None:
-            reseller = db.session.get(Reseller, u.reseller_id)
-            if reseller and reseller.total_used_gb() >= reseller.used_limit_gb:
-                return jsonify({'error': f'Used traffic limit reached — cannot reset user traffic. Contact your admin to purchase more traffic.'}), 400
-        u.traffic_used = float(d['traffic_used'])
+        problem  = _traffic_reset_problem(u)
+        new_used = float(d['traffic_used'])
+        # Usage counts against the reseller, so scoped accounts may only zero it
+        if not problem and scoped and new_used != 0:
+            problem = 'Used traffic can only be reset to 0'
+        if problem:
+            db.session.rollback()
+            return jsonify({'error': problem}), 400
+        u.traffic_used = new_used
     if 'ip_limit'          in d: u.ip_limit          = int(d['ip_limit'])
     if 'speed_limit_kbps'  in d: u.speed_limit_kbps  = int(d['speed_limit_kbps'])
     if 'sub_note'          in d: u.sub_note          = d['sub_note'] or None
@@ -2717,7 +3307,17 @@ def api_update_user(uid):
     # Update inbound assignments if provided
     if 'inbound_ids' in d or 'inbound_id' in d:
         iid_list = _parse_inbound_ids(d)
+        _rid     = _get_reseller_id()
+        _res     = db.session.get(Reseller, _rid) if _rid is not None else None
+        allowed  = json.loads(_res.allowed_inbound_ids or '[]') if _res else []
+        if allowed:
+            # Keep what an admin already gave this user, add nothing outside the list
+            permitted = set(allowed) | {ib.id for ib in u.inbounds}
+            iid_list  = [i for i in iid_list if i in permitted]
         u.inbounds = Inbound.query.filter(Inbound.id.in_(iid_list)).all() if iid_list else []
+    if d.get('access_domains') or d.get('access_ips'):
+        rejected = _reject_unloadable_config()
+        if rejected: return rejected
     db.session.commit()
     _, apply_msg = apply_config()
     return jsonify({'user': u.to_dict(), 'xray': apply_msg})
@@ -2729,8 +3329,12 @@ def api_update_user(uid):
 @reseller_or_admin_required
 def api_renew_user(uid):
     u = User.query.get_or_404(uid)
-    deny = _check_user_ownership(u)
+    deny = _check_user_ownership(u) or _edit_lock_denied()
     if deny: return deny
+    if u.status in ('expired', 'paused') and (_get_reseller_id() is not None or _get_admin_id() is not None):
+        problem = _activation_problem(u)
+        if problem:
+            return jsonify({'error': problem}), 400
     d    = request.json or {}
     days = int(d.get('days', 30))
     base = u.expires if (u.expires and u.expires > _utcnow()) else _utcnow()
@@ -2759,9 +3363,30 @@ def api_bulk_users():
     allowed  = [u for u in users_qs if _check_user_ownership(u) is None]
     if not allowed:
         return jsonify({'error': 'No accessible users'}), 403
+    # Suspending stays possible for a locked account; everything else is an edit
+    if action != 'suspend':
+        deny = _edit_lock_denied()
+        if deny: return deny
 
+    # Same limits as editing one user at a time
+    scoped  = _get_reseller_id() is not None or _get_admin_id() is not None
     changed = 0
+    problem = None
     for u in allowed:
+        if scoped:
+            blocked = None
+            if action == 'activate' or (action == 'reset_traffic' and u.status == 'limit'):
+                blocked = _activation_problem(u)
+            if action == 'reset_traffic':
+                blocked = blocked or _traffic_reset_problem(u)
+            elif action == 'set_traffic':
+                try:
+                    blocked = _traffic_limit_problem(u, float(value))
+                except (ValueError, TypeError):
+                    pass
+            if blocked:
+                problem = blocked
+                continue
         if action == 'suspend':
             u.status = 'paused'; changed += 1
         elif action == 'activate':
@@ -2793,7 +3418,10 @@ def api_bulk_users():
     db.session.commit()
     _, apply_msg = apply_config()
     _log_activity(f'bulk_{action}', f'{changed} users', str(value or ''))
-    return jsonify({'changed': changed, 'xray': apply_msg})
+    resp = {'changed': changed, 'xray': apply_msg}
+    if problem:
+        resp['error'] = f'{changed} of {len(allowed)} users updated. {problem}'
+    return jsonify(resp)
 
 
 # ── Online users ──────────────────────────────────────────────────────────────
@@ -2918,6 +3546,9 @@ def api_toggle_user(uid):
     deny = _check_user_ownership(u)
     if deny: return deny
     new_status = 'paused' if u.status == 'active' else 'active'
+    if new_status == 'active':
+        deny = _edit_lock_denied()
+        if deny: return deny
     # Enforce active_user_count when re-activating a user under a reseller
     if new_status == 'active' and u.reseller_id is not None:
         reseller = db.session.get(Reseller, u.reseller_id)
@@ -3066,7 +3697,7 @@ def api_change_user_uuid(uid):
     """Change a user's xray UUID if the new value is not already taken."""
     import uuid as _uuid_mod
     u = User.query.get_or_404(uid)
-    deny = _check_user_ownership(u)
+    deny = _check_user_ownership(u) or _edit_lock_denied()
     if deny: return deny
     d = request.json or {}
     new_uuid = d.get('uuid', '').strip()
@@ -3418,7 +4049,7 @@ def _client_outbound(user, ib, s, server_ip):
     elif proto == 'shadowsocks':
         settings = {'servers': [{'address': addr, 'port': port,
                                  'method': s.get('method', 'chacha20-ietf-poly1305'),
-                                 'password': s.get('password', ''),
+                                 'password': user.uuid if s.get('ss_per_user') else s.get('password', ''),
                                  'level': 0, 'uot': False}]}
     else:
         return None, addr, port
@@ -3494,9 +4125,18 @@ def api_client_login():
     if not username or not password:
         return jsonify({'error': 'Username and password are required'}), 400
 
+    wait = _login_wait_seconds('client', username)
+    if wait:
+        return jsonify({'error': f'Too many failed attempts. Try again in {wait // 60 + 1} minutes.',
+                        'code': 'too_many_attempts'}), 429
+
+    import hmac as _hmac
     u = User.query.filter(db.func.lower(User.vpn_username) == username.lower()).first()
-    if not u or not u.vpn_password or u.vpn_password != password:
+    if not u or not u.vpn_password or not _hmac.compare_digest(
+            u.vpn_password.encode(), password.encode()):
+        _login_failed('client', username)
         return jsonify({'error': 'Wrong username or password'}), 401
+    _login_succeeded('client', username)
 
     # Refused before a token is issued rather than by handing over an empty
     # server list: "signed in but there is nothing here" is indistinguishable
@@ -3547,7 +4187,7 @@ def _client_origin():
     geolocation service where it is.
     """
     ip = _client_request_ip()
-    cc = _ip_country(ip) if ip else None
+    cc = _visitor_country(ip) if ip else None
     return {'ip': ip, 'country': '' if cc in (None, 'LAN') else cc}
 
 
@@ -3721,18 +4361,22 @@ def api_client_update():
         'android': {
             'version': _s('client_android_version'),
             'url':     _s('client_android_url'),
+            'sha256':  _s('client_android_sha256').lower(),
         },
         'windows': {
             'version': _s('client_windows_version'),
             'url':     _s('client_windows_url'),
+            'sha256':  _s('client_windows_sha256').lower(),
         },
         'linux': {
             'version': _s('client_linux_version'),
             'url':     _s('client_linux_url'),
+            'sha256':  _s('client_linux_sha256').lower(),
         },
         'macos': {
             'version': _s('client_macos_version'),
             'url':     _s('client_macos_url'),
+            'sha256':  _s('client_macos_sha256').lower(),
         },
     }
 
@@ -3752,6 +4396,9 @@ def api_client_update():
         # apart from a panel that simply has a newer build published.
         'current':       current,
         'url':           info['url'],
+        # What the download must hash to. The app refuses to run a file that
+        # does not match, and on Windows refuses to run one without this.
+        'sha256':        info['sha256'],
         'notes':         notes,
         'mandatory':     mandatory,
         'update_available': bool(latest) and _version_gt(latest, current),
@@ -3850,10 +4497,6 @@ def _subscription_page(u, sub_url):
                 proto_label = ib.protocol.upper()
             servers.append({'name': cfg_name, 'proto': proto_label, 'uri': lnk})
 
-    # ── Display email / dot colour ───────────────────────────────────────────
-    display_email = u.email or f'{u.name.lower().replace(" ", ".")}@{brand.lower()}.app'
-    dot_class = {'active': '', 'expired': 'danger', 'limit': 'warn'}.get(status, 'danger')
-
     _qrcode_js_path = os.path.join(_PANEL_DIR, 'static', 'qrcode.js')
     try:
         with open(_qrcode_js_path, 'r', encoding='utf-8') as _f:
@@ -3861,12 +4504,31 @@ def _subscription_page(u, sub_url):
     except Exception:
         _qrcode_js = ''
 
+    # The provider's own app comes first where there is one and the account may
+    # sign into it; elsewhere the page offers a common app that takes the link.
+    other_apps = [{'key': k, 'name': n, 'app': app_name, 'url': url} for k, n, app_name, url in (
+        ('android', 'Android', 'v2rayNG',   'https://github.com/2dust/v2rayNG/releases/latest'),
+        ('ios',     'iPhone',  'Streisand', 'https://apps.apple.com/app/streisand/id6450534064'),
+        ('windows', 'Windows', 'v2rayN',    'https://github.com/2dust/v2rayN/releases/latest'),
+        ('macos',   'macOS',   'Hiddify',   'https://apps.apple.com/app/hiddify-proxy-vpn/id6596777532'),
+        ('linux',   'Linux',   'Nekoray',   'https://github.com/MatsuriDayo/nekoray/releases/latest'))]
+    apps = []
+    for a in other_apps:
+        own = (get_setting(f"client_{a['key']}_url", '') or '').strip() if _app_allowed(u) else ''
+        apps.append({**a, 'app': brand, 'url': own, 'own': True} if own.startswith('https://') else a)
+    try:
+        with open(os.path.join(_PANEL_DIR, 'static', 'panel.css'), encoding='utf-8') as _f:
+            panel_css = _f.read()
+    except OSError:
+        panel_css = ''
+
     return render_template(
         'sub.html',
+        apps          = apps,
+        other_apps    = other_apps,
+        panel_css     = panel_css,
         brand         = brand,
         user_name     = u.name,
-        display_email = display_email,
-        dot_class     = dot_class,
         status        = status,
         total_gb      = total_gb,
         total_gb_fmt  = _fmt(total_gb),
@@ -4077,7 +4739,21 @@ def api_inbounds():
             allowed = json.loads(reseller.allowed_inbound_ids or '[]')
             if allowed:
                 inbounds = [ib for ib in inbounds if ib.id in allowed]
-    return jsonify({'inbounds': [ib.to_dict() for ib in inbounds]})
+    items = [ib.to_dict() for ib in inbounds]
+    if not _is_superadmin():
+        items = [_without_inbound_secrets(i) for i in items]
+    return jsonify({'inbounds': items})
+
+
+_INBOUND_SECRETS = {'private_key', 'password', 'ss_password', 'accounts', 'http_accounts',
+                    'cert_file', 'key_file'}
+
+
+def _without_inbound_secrets(item):
+    """Inbound dict for resellers and admins, who only pick inbounds from a list."""
+    clean = {k: v for k, v in item.items() if k not in _INBOUND_SECRETS}
+    clean['settings'] = {k: v for k, v in item['settings'].items() if k not in _INBOUND_SECRETS}
+    return clean
 
 
 def _resolve_transport(d):
@@ -4125,6 +4801,8 @@ def api_create_inbound():
     ib.access_domains = json.dumps(d.get('access_domains') or [])
     ib.access_ips     = json.dumps(d.get('access_ips') or [])
     db.session.add(ib)
+    rejected = _reject_unloadable_config()
+    if rejected: return rejected
     db.session.commit()
     _, apply_msg = apply_config()
     resp = {'inbound': ib.to_dict(), 'xray': apply_msg}
@@ -4156,11 +4834,16 @@ def api_update_inbound(iid):
     ib.transport = transport
     if 'port' in d: ib.port = int(d['port'])
     settings = _extract_settings(d, ib.protocol, ib.transport)
+    # Not in the form: losing it would swap every user's password on a save.
+    if protocol == 'shadowsocks' and ib.get_settings().get('ss_per_user'):
+        settings['ss_per_user'] = True
     _auto_init_out_server(settings.get('out_server_id'))
     ib.set_settings(settings)
     if 'access_mode' in d:    ib.access_mode    = d['access_mode']
     if 'access_domains' in d: ib.access_domains = json.dumps(d['access_domains'] or [])
     if 'access_ips' in d:     ib.access_ips     = json.dumps(d['access_ips'] or [])
+    rejected = _reject_unloadable_config()
+    if rejected: return rejected
     db.session.commit()
     _, apply_msg = apply_config()
     return jsonify({**ib.to_dict(), 'xray': apply_msg})
@@ -4441,6 +5124,9 @@ def api_create_server():
         status=d.get('status', 'online'),
         notes=d.get('notes', '') or None,
     )
+    err = _set_ping_host(s, d)
+    if err:
+        return jsonify({'error': err}), 400
     db.session.add(s)
     db.session.commit()
     return jsonify(s.to_dict()), 201
@@ -4453,14 +5139,37 @@ def api_update_server(sid):
     d = request.json or {}
     for k in ('name', 'region', 'code', 'ip', 'status', 'users', 'load', 'ping', 'server_type', 'notes'):
         if k in d: setattr(s, k, d[k])
+    err = _set_ping_host(s, d)
+    if err:
+        db.session.rollback()
+        return jsonify({'error': err}), 400
     db.session.commit()
     return jsonify(s.to_dict())
+
+
+@app.route('/api/servers/<int:sid>/ping', methods=['POST'])
+@login_required
+def api_ping_server(sid):
+    s    = Server.query.get_or_404(sid)
+    host = _server_ping_host(s)
+    if not host:
+        return jsonify({'error': 'This server is reached through a tunnel. Give it a ping address first.'}), 400
+    ms = _ping_ms(host)
+    if ms is None:
+        return jsonify({'error': f'{host} did not answer'}), 502
+    s.ping = round(ms)
+    db.session.commit()
+    return jsonify({'ms': ms, 'host': host})
 
 
 @app.route('/api/servers/<int:sid>', methods=['DELETE'])
 @login_required
 def api_delete_server(sid):
     s = Server.query.get_or_404(sid)
+    used_by = [ib.tag for ib in Inbound.query.all()
+               if str(ib.get_settings().get('out_server_id') or '').strip() == str(sid)]
+    if used_by:
+        return jsonify({'error': 'Out server of: ' + ', '.join(used_by) + ' — pick another one there first'}), 409
     db.session.delete(s)
     db.session.commit()
     return jsonify({'ok': True})
@@ -6102,12 +6811,16 @@ def api_get_settings():
         'tc_iface':                    get_setting('tc_iface', ''),
         'client_android_version':      get_setting('client_android_version', ''),
         'client_android_url':          get_setting('client_android_url', ''),
+        'client_android_sha256':       get_setting('client_android_sha256', ''),
         'client_windows_version':      get_setting('client_windows_version', ''),
         'client_windows_url':          get_setting('client_windows_url', ''),
+        'client_windows_sha256':       get_setting('client_windows_sha256', ''),
         'client_linux_version':        get_setting('client_linux_version', ''),
         'client_linux_url':            get_setting('client_linux_url', ''),
+        'client_linux_sha256':         get_setting('client_linux_sha256', ''),
         'client_macos_version':        get_setting('client_macos_version', ''),
         'client_macos_url':            get_setting('client_macos_url', ''),
+        'client_macos_sha256':         get_setting('client_macos_sha256', ''),
         'client_release_notes':        get_setting('client_release_notes', ''),
         'client_update_mandatory':     get_setting('client_update_mandatory', 'false'),
         'ip_limit_enforce':            get_setting('ip_limit_enforce', 'true'),
@@ -6119,6 +6832,15 @@ def api_get_settings():
 @login_required
 def api_save_settings():
     d = request.json or {}
+    for _p in ('android', 'windows', 'linux', 'macos'):
+        _k = f'client_{_p}_sha256'
+        if _k not in d:
+            continue
+        d[_k] = str(d[_k] or '').strip().lower()
+        # A mistyped hash would make every app of that platform reject the
+        # update, so it is refused here rather than discovered there.
+        if d[_k] and not re.fullmatch(r'[0-9a-f]{64}', d[_k]):
+            return jsonify({'error': f'The {_p} SHA-256 must be 64 hex characters'}), 400
     if 'panel_name'     in d: set_setting('workspace_name',  d['panel_name'])
     elif 'workspace_name' in d: set_setting('workspace_name',  d['workspace_name'])
     if 'default_proto'  in d: set_setting('default_protocol', d['default_proto'])
@@ -6128,6 +6850,8 @@ def api_save_settings():
                 'telegram_bot_token', 'telegram_chat_id', 'backup_interval_hours', 'tc_iface',
                 # Client app releases, served by /api/client/update
                 'client_android_version', 'client_android_url',
+                'client_android_sha256',  'client_windows_sha256',
+                'client_linux_sha256',    'client_macos_sha256',
                 'client_windows_version', 'client_windows_url',
                 'client_linux_version',   'client_linux_url',
                 'client_macos_version',   'client_macos_url',
@@ -6146,6 +6870,9 @@ def api_save_settings():
 
 # ── API — VPS Console ─────────────────────────────────────────────────────────
 
+CONSOLE_TIMEOUT_SEC = 120
+
+
 @app.route('/api/console', methods=['POST'])
 @login_required
 def api_console():
@@ -6155,10 +6882,15 @@ def api_console():
     if not cmd:
         return jsonify({'error': 'Command is required'}), 400
     try:
+        import shutil as _sh
+        # coreutils' timeout ends the whole process group, not only the shell
+        guarded = ['timeout', '-k', '5', str(CONSOLE_TIMEOUT_SEC), 'sh', '-c', cmd] if _sh.which('timeout') else cmd
         result = subprocess.run(
-            cmd, shell=True, capture_output=True, text=True,
+            guarded, shell=isinstance(guarded, str), capture_output=True, text=True,
             cwd=os.path.dirname(os.path.abspath(__file__))
         )
+        if guarded is not cmd and result.returncode in (124, 137):
+            result.stderr += f'\n[stopped after {CONSOLE_TIMEOUT_SEC}s]'
         return jsonify({
             'stdout':     result.stdout,
             'stderr':     result.stderr,
@@ -6413,11 +7145,38 @@ WantedBy=multi-user.target
 
 # ── Telegram backup ───────────────────────────────────────────────────────────
 
+def _db_file():
+    """Absolute path of the live database (Flask-SQLAlchemy keeps it in instance/)."""
+    path = db.engine.url.database
+    return path if os.path.isabs(path) else os.path.join(app.instance_path, path)
+
+
+def _add_db_snapshot(zf):
+    """Add a consistent copy of the live database. Raises if there is none to add."""
+    import sqlite3 as _sqlite3, tempfile as _tf
+    src_path = _db_file()
+    if not os.path.isfile(src_path) or not os.path.getsize(src_path):
+        raise RuntimeError(f'database not found at {src_path}')
+    fd, tmp = _tf.mkstemp(suffix='.db', prefix='panel-db-bak-')
+    os.close(fd)
+    try:
+        # SQLite's backup API: a plain copy can catch a write half way
+        src, dst = _sqlite3.connect(src_path), _sqlite3.connect(tmp)
+        try:
+            src.backup(dst)
+        finally:
+            src.close(); dst.close()
+        zf.write(tmp, 'instance/panel.db')
+    finally:
+        os.unlink(tmp)
+
+
 def _create_backup_zip(full=False):
     """Create a backup zip. Returns path to temp file.
 
     full=False  → data-only backup (Telegram-safe, < a few MB in almost all cases):
-                  panel.db, .secret_key, generated-config.json, requirements.txt
+                  instance/panel.db, .secret_key, generated-config.json,
+                  requirements.txt.
                   This is enough to fully restore all users / settings / tunnels.
 
     full=True   → everything including source files, templates, static assets.
@@ -6431,10 +7190,17 @@ def _create_backup_zip(full=False):
         suffix='.zip', prefix=f'panel-backup-{ts}{sfx}-', delete=False)
     tmp.close()
 
-    with zipfile.ZipFile(tmp.name, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+    with zipfile.ZipFile(tmp.name, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        try:
+            _add_db_snapshot(zf)
+        except Exception:
+            # A backup without the users is not a backup: fail loudly instead
+            zf.close()
+            os.unlink(tmp.name)
+            raise
         if full:
             # ── Full backup: walk the whole panel directory ────────────────
-            SKIP_DIRS = {'binaries', '__pycache__', '.git'}
+            SKIP_DIRS = {'binaries', '__pycache__', '.git', 'venv'}
             SKIP_EXTS = {'.pyc', '.pyo'}
             for root, dirs, files in os.walk(_PANEL_DIR):
                 dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
@@ -6442,42 +7208,14 @@ def _create_backup_zip(full=False):
                     if os.path.splitext(fname)[1] in SKIP_EXTS:
                         continue
                     fpath = os.path.join(root, fname)
+                    if os.path.realpath(fpath) == os.path.realpath(_db_file()):
+                        continue   # already in, as a snapshot
                     try:
                         zf.write(fpath, os.path.relpath(fpath, _PANEL_DIR))
                     except Exception:
                         pass
         else:
             # ── Data-only backup: just the irreplaceable files ────────────
-            import sqlite3 as _sqlite3, tempfile as _tf
-
-            # ── panel.db: use SQLite's backup API for a consistent snapshot ──
-            # Raw file-copy while the app is running produces a 0-byte or
-            # corrupt file because SQLAlchemy holds the connection open.
-            db_orig = os.path.join(_PANEL_DIR, 'panel.db')
-            db_tmp  = None
-            if os.path.isfile(db_orig):
-                try:
-                    fd, db_tmp = _tf.mkstemp(suffix='.db', prefix='panel-db-bak-')
-                    os.close(fd)
-                    src = _sqlite3.connect(db_orig)
-                    dst = _sqlite3.connect(db_tmp)
-                    src.backup(dst)
-                    src.close()
-                    dst.close()
-                    zf.write(db_tmp, 'panel.db')
-                except Exception as _e:
-                    app.logger.warning(f'DB backup via sqlite3.backup failed ({_e}), falling back to raw copy')
-                    try:
-                        zf.write(db_orig, 'panel.db')
-                    except Exception:
-                        pass
-                finally:
-                    if db_tmp and os.path.isfile(db_tmp):
-                        try:
-                            os.unlink(db_tmp)
-                        except Exception:
-                            pass
-
             # ── other data files ──────────────────────────────────────────
             data_files = [
                 (os.path.join(_PANEL_DIR, '.secret_key'),            '.secret_key'),
@@ -6628,8 +7366,13 @@ def api_backup_download():
     """Download a full backup zip (all source files + DB) directly in the browser."""
     zip_path = _create_backup_zip(full=True)
     fname    = os.path.basename(zip_path)
-    return send_file(zip_path, mimetype='application/zip',
-                     as_attachment=True, download_name=fname)
+    resp     = send_file(zip_path, mimetype='application/zip',
+                         as_attachment=True, download_name=fname)
+    # The zip holds every secret the panel has, so it must not stay in /tmp. The
+    # response already has it open, which is enough to finish sending on Linux.
+    try: os.unlink(zip_path)
+    except OSError: pass
+    return resp
 
 
 @app.route('/api/backup/test', methods=['POST'])
@@ -6676,20 +7419,8 @@ def api_change_password():
 @login_required
 def api_traffic():
     range_param = request.args.get('range', '24h')
-    if range_param == '7d':
-        cutoff = _utcnow() - timedelta(days=7)
-    elif range_param == '30d':
-        cutoff = _utcnow() - timedelta(days=30)
-    else:
-        cutoff = _utcnow() - timedelta(hours=24)
-
-    records = TrafficRecord.query.filter(
-        TrafficRecord.ts >= cutoff
-    ).order_by(TrafficRecord.ts.asc()).all()
-
-    ts_list   = [r.ts.strftime('%Y-%m-%d %H:%M') for r in records]
-    down_list = [r.down_gb for r in records]
-    up_list   = [r.up_gb   for r in records]
+    span = {'7d': 7 * 86400, '30d': 30 * 86400}.get(range_param, 86400)
+    ts_list, down_list, up_list = _traffic_buckets(span, 60)
 
     # Per-user breakdown
     users = User.query.order_by(User.traffic_used.desc()).limit(20).all()
@@ -7334,10 +8065,19 @@ def init_db():
         migrate_db()
         if not Admin.query.first():
             a = Admin(username='admin', role='superadmin')
-            a.set_password('admin123')
+            import secrets as _secrets
+            first_password = os.environ.get('ADMIN_PASSWORD') or _secrets.token_urlsafe(12)
+            a.set_password(first_password)
             db.session.add(a)
             db.session.commit()
-            print('\n  Default credentials → admin / admin123\n')
+            print(f'\n  First login → admin / {first_password}\n', flush=True)
+        # Activate on the Servers page used to be stored but never applied. Now
+        # that it is, drop whatever old clicks left behind, once, so upgrading
+        # does not move anyone to another country.
+        if not get_setting('active_outbound_live', ''):
+            set_setting('active_outbound_server_ids', '[]')
+            set_setting('active_outbound_server_id', '')
+            set_setting('active_outbound_live', '1')
     # Download missing binaries in the background (non-blocking)
     threading.Thread(target=_startup_ensure_binaries, daemon=True).start()
 

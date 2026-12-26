@@ -30,7 +30,7 @@ const AppLoginCell = ({ user, pushToast, compact }) => {
         <span className="mono" style={{fontSize:12, color:'var(--text-2)'}}>{uname}</span>
         <button className="icon-btn-sm" title="Copy app username"
           onClick={() => copyText(uname).then(() => pushToast('App username copied'))}>
-          <Icons.Copy size={11}/>
+          <Icons.Copy size={16}/>
         </button>
       </div>
       <div style={{display:'flex', alignItems:'center', gap:5}}>
@@ -40,16 +40,16 @@ const AppLoginCell = ({ user, pushToast, compact }) => {
         </span>
         <button className="icon-btn-sm" title={shown ? 'Hide password' : 'Reveal password'}
           onClick={() => setShown(v => !v)}>
-          {shown ? <Icons.EyeOff size={11}/> : <Icons.Eye size={11}/>}
+          {shown ? <Icons.EyeOff size={16}/> : <Icons.Eye size={16}/>}
         </button>
         <button className="icon-btn-sm" title="Copy app password"
           onClick={() => copyText(pw).then(() => pushToast('App password copied'))}>
-          <Icons.Copy size={11}/>
+          <Icons.Copy size={16}/>
         </button>
         {!compact && (
           <button className="icon-btn-sm" title="Copy username + password"
             onClick={() => copyText(`${uname} / ${pw}`).then(() => pushToast('App login copied'))}>
-            <Icons.Key size={11}/>
+            <Icons.Key size={16}/>
           </button>
         )}
       </div>
@@ -64,7 +64,7 @@ const NewUserCredentialsModal = ({ user, onClose, pushToast }) => {
   const both  = `Username: ${uname}\nPassword: ${pw}`;
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" style={{maxWidth:460}} onClick={e => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" style={{maxWidth:460}} onClick={e => e.stopPropagation()}>
         <div className="modal-head">
           <div>
             <div className="modal-title">App login created</div>
@@ -72,7 +72,7 @@ const NewUserCredentialsModal = ({ user, onClose, pushToast }) => {
               Give these to {user.name} — they sign into the Veil app with them.
             </div>
           </div>
-          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={15}/></button>
+          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={16}/></button>
         </div>
         <div className="modal-body">
           {[['Username', uname], ['Password', pw]].map(([label, val]) => (
@@ -86,24 +86,24 @@ const NewUserCredentialsModal = ({ user, onClose, pushToast }) => {
                 <span className="mono" style={{flex:1, fontSize:15, letterSpacing:0.5, color:'var(--text)'}}>{val}</span>
                 <button className="icon-btn-sm" title={`Copy ${label.toLowerCase()}`}
                   onClick={() => copyText(val).then(() => pushToast(`${label} copied`))}>
-                  <Icons.Copy size={13}/>
+                  <Icons.Copy size={16}/>
                 </button>
               </div>
             </div>
           ))}
           <div style={{
             background:'var(--surface-2)', border:'1px solid var(--border)', borderRadius:'var(--r-md)',
-            padding:'9px 11px', fontSize:11.5, color:'var(--muted)',
+            padding:'9px 11px', fontSize:12, color:'var(--muted)',
             display:'flex', alignItems:'center', gap:8,
           }}>
-            <Icons.Key size={13}/> The password is stored in the panel — you can view or change it any time from Edit user.
+            <Icons.Key size={16}/> The password is stored in the panel — you can view or change it any time from Edit user.
           </div>
         </div>
         <div className="modal-foot">
           <button className="btn btn-ghost" onClick={() => copyText(both).then(() => pushToast('Login copied'))}>
-            <Icons.Copy size={14}/> Copy both
+            <Icons.Copy size={16}/> Copy both
           </button>
-          <button className="btn btn-primary" onClick={onClose}><Icons.Check size={14}/> Done</button>
+          <button className="btn btn-primary" onClick={onClose}><Icons.Check size={16}/> Done</button>
         </div>
       </div>
     </div>
@@ -156,12 +156,12 @@ const AppLoginEditor = ({ user, pushToast }) => {
       display:'flex', flexDirection:'column', gap:10, marginTop:2,
     }}>
       <div style={{display:'flex', alignItems:'center', justifyContent:'space-between'}}>
-        <div style={{fontSize:12.5, fontWeight:600, color:'var(--text)'}}>
+        <div style={{fontSize:13, fontWeight:600, color:'var(--text)'}}>
           App login <span style={{fontWeight:400, color:'var(--muted)'}}>— Veil client sign-in</span>
         </div>
         <button onClick={() => { setEditing(v => !v); setDraftU(uname); setDraftP(pw); setErr(''); }}
-          style={{fontSize:11, color:'var(--accent)', background:'none', border:'none', cursor:'pointer', padding:0}}>
-          {editing ? 'Cancel' : '✏ Change'}
+          style={{fontSize:12, color:'var(--accent)', background:'none', border:'none', cursor:'pointer', padding:0}}>
+          {editing ? 'Cancel' : 'Change'}
         </button>
       </div>
 
@@ -177,10 +177,10 @@ const AppLoginEditor = ({ user, pushToast }) => {
             <div style={{display:'flex', alignItems:'center', gap:6,
                          background:'var(--surface)', border:'1px solid var(--border)',
                          borderRadius:'var(--r-md)', padding:'7px 10px'}}>
-              <span className="mono" style={{flex:1, fontSize:12.5}}>{uname || '—'}</span>
+              <span className="mono" style={{flex:1, fontSize:13}}>{uname || '—'}</span>
               <button className="icon-btn-sm" title="Copy username"
                 onClick={() => copyText(uname).then(() => pushToast('Username copied'))}>
-                <Icons.Copy size={12}/>
+                <Icons.Copy size={16}/>
               </button>
             </div>
           </div>
@@ -189,16 +189,16 @@ const AppLoginEditor = ({ user, pushToast }) => {
             <div style={{display:'flex', alignItems:'center', gap:6,
                          background:'var(--surface)', border:'1px solid var(--border)',
                          borderRadius:'var(--r-md)', padding:'7px 10px'}}>
-              <span className="mono" style={{flex:1, fontSize:12.5,
+              <span className="mono" style={{flex:1, fontSize:13,
                      letterSpacing: shown ? 0 : 2, color: shown ? 'var(--text)' : 'var(--muted)'}}>
                 {shown ? (pw || '—') : '••••••••'}
               </span>
               <button className="icon-btn-sm" title={shown ? 'Hide' : 'Reveal'} onClick={() => setShown(v => !v)}>
-                {shown ? <Icons.EyeOff size={12}/> : <Icons.Eye size={12}/>}
+                {shown ? <Icons.EyeOff size={16}/> : <Icons.Eye size={16}/>}
               </button>
               <button className="icon-btn-sm" title="Copy password"
                 onClick={() => copyText(pw).then(() => pushToast('Password copied'))}>
-                <Icons.Copy size={12}/>
+                <Icons.Copy size={16}/>
               </button>
             </div>
           </div>
@@ -208,21 +208,21 @@ const AppLoginEditor = ({ user, pushToast }) => {
           <div className="field-row" style={{marginBottom:0}}>
             <div className="field" style={{marginBottom:0}}>
               <label className="field-label">Username</label>
-              <input className="input mono" style={{fontSize:12.5}} value={draftU}
+              <input className="input mono" style={{fontSize:13}} value={draftU}
                 onChange={e => setDraftU(e.target.value.trim())} placeholder="pvb10001"/>
             </div>
             <div className="field" style={{marginBottom:0}}>
               <label className="field-label">Password</label>
-              <input className="input mono" style={{fontSize:12.5}} value={draftP}
+              <input className="input mono" style={{fontSize:13}} value={draftP}
                 onChange={e => setDraftP(e.target.value.trim())} placeholder="min. 6 characters"/>
             </div>
           </div>
           <div style={{display:'flex', gap:6, justifyContent:'flex-end'}}>
-            <button className="btn btn-ghost" style={{fontSize:11.5, padding:'5px 10px'}}
+            <button className="btn btn-ghost" style={{fontSize:12, padding:'5px 10px'}}
               disabled={busy} onClick={() => send({regenerate: true}, 'New password generated')}>
               ↻ Random password
             </button>
-            <button className="btn btn-primary" style={{fontSize:11.5, padding:'5px 12px'}}
+            <button className="btn btn-primary" style={{fontSize:12, padding:'5px 12px'}}
               disabled={busy || (!draftU && !draftP)} onClick={apply}>
               {busy ? '…' : 'Apply'}
             </button>
@@ -231,12 +231,12 @@ const AppLoginEditor = ({ user, pushToast }) => {
       )}
 
       <div style={{display:'flex', alignItems:'center', justifyContent:'space-between', gap:8}}>
-        <span style={{fontSize:11, color:'var(--muted)'}}>
+        <span style={{fontSize:12, color:'var(--muted)'}}>
           Changing the password signs the user out of every device.
         </span>
         <button
           onClick={() => copyText(`Username: ${uname}\nPassword: ${pw}`).then(() => pushToast('App login copied'))}
-          style={{fontSize:11, color:'var(--accent)', background:'none', border:'none', cursor:'pointer', padding:0, whiteSpace:'nowrap'}}>
+          style={{fontSize:12, color:'var(--accent)', background:'none', border:'none', cursor:'pointer', padding:0, whiteSpace:'nowrap'}}>
           Copy both
         </button>
       </div>
@@ -256,7 +256,7 @@ const InboundPicker = ({ inboundList, selectedIds, onChange }) => {
   if (!inboundList || inboundList.length === 0) {
     return (
       <div style={{
-        padding: '12px 14px', color: 'var(--muted)', fontSize: 12.5,
+        padding: '12px 14px', color: 'var(--muted)', fontSize:13,
         border: '1px solid var(--border)', borderRadius: 'var(--r-md)',
         background: 'var(--surface-2)',
       }}>
@@ -304,11 +304,11 @@ const InboundPicker = ({ inboundList, selectedIds, onChange }) => {
               {ib.tag}
             </span>
             <div style={{display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap'}}>
-              <span className={`proto-chip ${(ib.proto||'').toLowerCase()}`} style={{fontSize: 10}}>{ib.proto}</span>
-              <span style={{color: 'var(--muted)', fontSize: 10.5, fontFamily: 'var(--font-mono)'}}>:{ib.port}</span>
+              <span className={`proto-chip ${(ib.proto||'').toLowerCase()}`} style={{fontSize:12}}>{ib.proto}</span>
+              <span style={{color: 'var(--muted)', fontSize:12, fontFamily: 'var(--font-mono)'}}>:{ib.port}</span>
             </div>
             {!ib.enabled && (
-              <span style={{fontSize: 10, color: 'var(--warn)', background: 'var(--warn-tint)',
+              <span style={{fontSize:12, color: 'var(--warn)', background: 'var(--warn-tint)',
                 borderRadius: 4, padding: '1px 5px', alignSelf: 'flex-start'}}>off</span>
             )}
           </div>
@@ -321,33 +321,81 @@ const InboundPicker = ({ inboundList, selectedIds, onChange }) => {
 // ── UsersPage ─────────────────────────────────────────────────────────────────
 // ── Sortable column header ────────────────────────────────────────────────────
 const SortTh = ({ col, label, sort, dir, onSort, className, style }) => {
-  const active = sort === col;
+  const on = sort === col;
   return (
-    <th className={className} style={{cursor:'pointer', userSelect:'none', whiteSpace:'nowrap', ...style}}
-      onClick={() => onSort(col)}>
-      {label}
-      <span style={{marginLeft:4, opacity: active ? 1 : 0.25, fontSize:10}}>
-        {active ? (dir === 'asc' ? '▲' : '▼') : '⇅'}
-      </span>
+    <th className={className} style={style} aria-sort={on ? (dir === 'asc' ? 'ascending' : 'descending') : undefined}>
+      <button className={`sort${on ? ' on' : ''}`} onClick={() => onSort(col)}>{label}
+        {on && <Icons.ChevDown size={16} sw={2.4}/>}
+      </button>
     </th>
   );
 };
 
-// ── Filter select ─────────────────────────────────────────────────────────────
-const FilterSelect = ({ value, onChange, options, style }) => (
-  <select
-    value={value} onChange={e => onChange(e.target.value)}
-    style={{
-      height:34, padding:'0 10px 0 8px', border:'1px solid var(--border)',
-      borderRadius:'var(--r-md)', background:'var(--surface-2)',
-      color: value ? 'var(--text)' : 'var(--muted)',
-      fontSize:12.5, cursor:'pointer', outline:'none', minWidth:0, ...style,
-    }}>
+const FilterSelect = ({ label, value, onChange, options }) => (
+  <select className="select" aria-label={label} value={value} onChange={e => onChange(e.target.value)} style={{width:'auto', flex:'0 1 auto', minWidth:0, borderColor: value ? 'var(--accent)' : 'var(--border)', background:'var(--surface)'}}>
     {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
   </select>
 );
 
-const UsersPage = ({ addOpen, setAddOpen, pushToast, inboundList, role }) => {
+// ── How a user's state reads, the same in the table and the side panel ────────
+const userEnd = (u) => {
+  if (!u.expires) return { text:'Never', color:undefined };
+  const d = Math.ceil((new Date(u.expires) - Date.now()) / 86400000);
+  return d < 0 ? { text:'Ended', color:'var(--danger)' }
+    : d === 0 ? { text:'Today', color:'var(--danger)' }
+    : { text:`${d} day${d === 1 ? '' : 's'}`, color: d <= 7 ? 'var(--warn)' : undefined };
+};
+
+const usedPct = (u) => u.traffic_limit > 0 ? u.traffic_used / u.traffic_limit * 100 : 0;
+const pctTone = (p) => p >= 100 ? ' full' : p >= 85 ? ' high' : '';
+
+const DataMeter = ({ u }) => (
+  <div className="meter">
+    <div className="meter-meta" style={u.traffic_limit > 0 ? undefined : {marginBottom:0}}><b>{fmtGB(u.traffic_used)}</b><span>{u.traffic_limit > 0 ? `of ${fmtGB(u.traffic_limit)}` : 'Unlimited'}</span></div>
+    {u.traffic_limit > 0 && <div className="meter-bar"><div className={`meter-fill${pctTone(usedPct(u))}`} style={{width:`${Math.min(100, usedPct(u))}%`}}/></div>}
+  </div>
+);
+
+const USER_STATUS = { active:'Active', limit:'Out of data', expired:'Expired', paused:'Paused' };
+const UserStatus = ({ status }) => <Badge kind={status}>{USER_STATUS[status] || status}</Badge>;
+
+const UserDetail = ({ u, role, pushToast, onRenew, onEdit, onQr, onCopySub, onCopyAll, onToggle, onDelete }) => {
+  const end = userEnd(u), [n, unit] = splitGB(u.traffic_limit > 0 ? Math.max(0, u.traffic_limit - u.traffic_used) : u.traffic_used);
+  const speed = u.speed_limit_kbps > 0 ? `${+(u.speed_limit_kbps / 1000).toFixed(1)} Mbps` : 'No limit';
+  const via = { sub:'Link only', app:'App only' }[u.access_type] || 'Link and app';
+  return (
+    <div style={{display:'flex', flexDirection:'column', gap:20}}>
+      <div><h2 className="display" style={{margin:0, fontSize:26, overflowWrap:'anywhere'}}>{u.name}</h2>
+        <div style={{marginTop:4, color:'var(--muted)', overflowWrap:'anywhere'}}>{u.email}</div>
+        <div style={{marginTop:8}}><UserStatus status={u.status}/></div></div>
+      <div><span className="display" style={{fontSize:52, lineHeight:1}}>{n}</span><span style={{fontSize:17, color:'var(--muted)'}}> {unit} {u.traffic_limit > 0 ? 'left' : 'used'}</span>
+        {u.traffic_limit > 0 && <div className="meter-bar" style={{height:14, marginTop:14, borderRadius:7}}><div className={`meter-fill${pctTone(usedPct(u))}`} style={{borderRadius:0, width:`${Math.min(100, usedPct(u))}%`}}/></div>}</div>
+      <dl>
+        <div><dt>Expires</dt><dd style={{color:end.color}}>{end.text}</dd></div>
+        <div><dt>Devices</dt><dd>{u.ip_limit > 0 ? `Up to ${u.ip_limit}` : 'Any'}</dd></div>
+        <div><dt>Speed</dt><dd>{speed}</dd></div>
+        <div><dt>Connects by</dt><dd>{via}</dd></div>
+      </dl>
+      <div><div style={{marginBottom:8, color:'var(--muted)'}}>Can use</div>
+        <div style={{display:'flex', flexWrap:'wrap', gap:6}}>
+          {(u.inbounds || []).map(ib => <span key={ib.id} className="proto-chip" style={ib.enabled ? undefined : {opacity:.55}} title={`${ib.proto}, port ${ib.port}${ib.enabled ? '' : ', switched off'}`}>{ib.tag}</span>)}
+          {!(u.inbounds || []).length && <span>No inbounds yet. Add one under Edit.</span>}
+        </div></div>
+      {u.vpn_username && <div><div style={{marginBottom:6, color:'var(--muted)'}}>App login</div><AppLoginCell user={u} pushToast={pushToast}/></div>}
+      <div className="acts">
+        <button className="btn btn-primary wide" onClick={onRenew}>Renew</button>
+        <button className="btn" onClick={onCopySub}><Icons.Copy size={18}/>Copy link</button>
+        <button className="btn" onClick={onEdit}><Icons.Edit size={18}/>Edit</button>
+        <button className="btn" onClick={onQr}><Icons.QR size={18}/>QR code</button>
+        <button className="btn" onClick={onCopyAll}><Icons.Link size={18}/>Copy configs</button>
+        <button className="btn" onClick={onToggle}><Icons.Power size={18}/>{u.status === 'active' ? 'Pause' : 'Activate'}</button>
+        <button className="btn btn-danger" onClick={onDelete}><Icons.Trash size={18}/>Delete</button>
+      </div>
+    </div>
+  );
+};
+
+const UsersPage = ({ addOpen, setAddOpen, pushToast, inboundList, role, preset, setHead }) => {
   const isAdmin    = role !== 'reseller';
   const isSuperAdmin = role === 'superadmin';
   const isAdminRole  = role === 'admin';
@@ -405,8 +453,8 @@ const UsersPage = ({ addOpen, setAddOpen, pushToast, inboundList, role }) => {
   };
 
   // ── filter / sort state ─────────────────────────────────────────────────────
-  const [search,        setSearch]        = React.useState('');
-  const [searchInput,   setSearchInput]   = React.useState('');   // raw input, debounced → search
+  const [search,        setSearch]        = React.useState((preset && preset.text) || '');
+  const [searchInput,   setSearchInput]   = React.useState((preset && preset.text) || '');   // raw input, debounced → search
   const [statusFilter,  setStatusFilter]  = React.useState('');
   const [ownerFilter,   setOwnerFilter]   = React.useState('');
   const [expireFilter,  setExpireFilter]  = React.useState('');
@@ -423,7 +471,17 @@ const UsersPage = ({ addOpen, setAddOpen, pushToast, inboundList, role }) => {
   const [defaultQuota,   setDefaultQuota]   = React.useState(100);
   const [defaultExpiry,  setDefaultExpiry]  = React.useState(30);
   const [expandedId,     setExpandedId]     = React.useState(null);
-  const toggleExpand = (id) => setExpandedId(prev => prev === id ? null : id);
+  const wide = useWide('(min-width: 1181px)');
+  // The side panel always shows someone; the fold-out on small screens may be closed.
+  const pickUser = (id) => setExpandedId(prev => !wide && prev === id ? null : id);
+  const current  = users.find(u => u.id === expandedId) || (wide ? users[0] : null);
+
+  // A name picked in the search box at the top
+  React.useEffect(() => {
+    if (!preset || !preset.text) return;
+    clearFilters();
+    setSearchInput(preset.text); setSearch(preset.text);
+  }, [preset && preset.n]);
 
   // fetch resellers for owner filter (admin/superadmin only)
   React.useEffect(() => {
@@ -525,434 +583,155 @@ const UsersPage = ({ addOpen, setAddOpen, pushToast, inboundList, role }) => {
     setExpireFilter(''); setTrafficFilter('');
   };
 
-  const colSpan = isAdmin ? 9 : 8;
+  React.useEffect(() => {
+    setHead(['Users', hasFilters ? `${total} match${total === 1 ? '' : 'es'}.` : `${total} in total.`]);
+  }, [total, hasFilters]);
+
+  const detail = (u) => (
+    <UserDetail u={u} role={role} pushToast={pushToast} onRenew={() => setRenewModal(u)} onEdit={() => setEditUser(u)}
+      onQr={() => setQrUser(u)} onCopySub={() => copySub(u)} onCopyAll={() => copyAllLinks(u)}
+      onToggle={() => toggleStatus(u.id, u.status)} onDelete={() => removeUser(u.id)}/>
+  );
 
   return (
-    <div className="page" data-screen-label="users">
-      <div className="card" style={{overflow:'hidden'}}>
+    <div className="page stack">
+      <div style={{display:'flex', flexWrap:'wrap', alignItems:'center', gap:10}}>
+        <div className="chips" role="group" aria-label="Status">
+          {[['','All'],['active','Active'],['limit','Out of data'],['expired','Expired'],['paused','Paused']].map(([v, l]) => (
+            <button key={v} className={statusFilter === v ? 'active' : ''} aria-pressed={statusFilter === v} onClick={() => setStatusFilter(v)}>{l}</button>
+          ))}
+        </div>
+        <div className="toolbar-search" style={{flex:'1 1 180px'}}>
+          <Icons.Search size={18}/>
+          <input value={searchInput} onChange={e => setSearchInput(e.target.value)} aria-label="Filter by name, email or app login" placeholder="Name, email or app login"/>
+        </div>
+        {isAdmin && (
+          <FilterSelect label="Owner" value={ownerFilter} onChange={setOwnerFilter} options={[
+            {value:'', label:'All owners'}, {value:'none', label:'No owner (admin)'},
+            ...adminResellers.map(r => ({value:String(r.id), label:r.username})),
+          ]}/>
+        )}
+        <FilterSelect label="Expiry" value={expireFilter} onChange={setExpireFilter} options={[
+          {value:'', label:'Any expiry'}, {value:'soon', label:'Ends in 7 days'}, {value:'month', label:'Ends in 30 days'},
+          {value:'expired', label:'Already ended'}, {value:'no_expiry', label:'Never ends'},
+        ]}/>
+        <FilterSelect label="Data" value={trafficFilter} onChange={setTrafficFilter} options={[
+          {value:'', label:'Any data use'}, {value:'over90', label:'Over 90% used'}, {value:'over75', label:'Over 75% used'},
+          {value:'over50', label:'Over 50% used'}, {value:'unlimited', label:'Unlimited'}, {value:'unused', label:'Nothing used'},
+        ]}/>
+        {hasFilters && <button className="btn btn-lg" onClick={clearFilters}><Icons.X size={16}/>Clear</button>}
+      </div>
+
+      <div className="split">
+      <section className="card" aria-label="Users" style={{overflow:'hidden'}}>
 
         {/* ── Bulk action bar ── */}
         {selected.size > 0 && (
           <div style={{
             display:'flex', alignItems:'center', gap:8, padding:'10px 14px',
-            background:'var(--accent-tint)', borderBottom:'1px solid var(--accent)',
+            background:'var(--accent-tint)',
             flexWrap:'wrap',
           }}>
             <span style={{fontSize:13, fontWeight:600, color:'var(--accent)', marginRight:4}}>
               {selected.size} selected
             </span>
             <button className="btn btn-sm btn-secondary" onClick={() => runBulk('activate')} disabled={bulkBusy}>
-              <Icons.Power size={13}/> Activate
+              <Icons.Power size={16}/> Activate
             </button>
             <button className="btn btn-sm btn-secondary" onClick={() => runBulk('suspend')} disabled={bulkBusy}>
-              <Icons.Lock size={13}/> Suspend
+              <Icons.Lock size={16}/> Suspend
             </button>
             <button className="btn btn-sm btn-secondary" onClick={() => runBulk('reset_traffic')} disabled={bulkBusy}>
-              <Icons.Refresh size={13}/> Reset traffic
+              <Icons.Refresh size={16}/> Reset traffic
             </button>
             <button className="btn btn-sm btn-secondary" onClick={() => setBulkModal('extend')} disabled={bulkBusy}>
-              <Icons.Calendar size={13}/> Extend expiry
+              <Icons.Calendar size={16}/> Extend expiry
             </button>
             <button className="btn btn-sm btn-secondary" onClick={() => setBulkModal('set_expiry')} disabled={bulkBusy}>
-              <Icons.Calendar size={13}/> Set expiry date
+              <Icons.Calendar size={16}/> Set expiry date
             </button>
             <button className="btn btn-sm btn-secondary" onClick={() => setBulkModal('set_traffic')} disabled={bulkBusy}>
-              <Icons.Traffic size={13}/> Set traffic
+              <Icons.Traffic size={16}/> Set traffic
             </button>
             <button className="btn btn-sm btn-ghost" style={{marginLeft:'auto'}} onClick={clearSelection}>
-              <Icons.X size={12}/> Clear
+              <Icons.X size={16}/> Clear
             </button>
           </div>
         )}
 
-        {/* ── Toolbar: search + status pills ── */}
-        <div style={{display:'flex', alignItems:'center', gap:8, flexWrap:'wrap', padding:'12px 14px 10px'}}>
-          <div className="toolbar-search" style={{flex:'1 1 200px', minWidth:0}}>
-            <Icons.Search size={14}/>
-            <input value={searchInput} onChange={e => setSearchInput(e.target.value)} placeholder="Search name, email or app login…"/>
-          </div>
-          <div className="tab-pill" style={{flexShrink:0}}>
-            {[{v:'',l:'All'},{v:'active',l:'Active'},{v:'paused',l:'Paused'},{v:'limit',l:'Limit'},{v:'expired',l:'Expired'}].map(s => (
-              <button key={s.v} className={statusFilter === s.v ? 'active' : ''}
-                onClick={() => setStatusFilter(s.v === statusFilter ? '' : s.v)}>
-                {s.l}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* ── Filter row ── */}
-        <div style={{display:'flex', alignItems:'center', gap:8, flexWrap:'wrap', padding:'0 14px 12px', borderBottom:'1px solid var(--border)'}}>
-          {/* Selects grow to fill width equally; on mobile they wrap 2-per-row */}
-          {isAdmin && (
-            <FilterSelect style={{flex:'1 1 130px'}} value={ownerFilter} onChange={setOwnerFilter} options={[
-              {value:'',     label:'All owners'},
-              {value:'none', label:'No owner (admin)'},
-              ...adminResellers.map(r => ({value: String(r.id), label: r.username})),
-            ]}/>
-          )}
-          <FilterSelect style={{flex:'1 1 130px'}} value={expireFilter} onChange={setExpireFilter} options={[
-            {value:'',         label:'Any expiry'},
-            {value:'soon',     label:'Expiring ≤ 7 days'},
-            {value:'month',    label:'Expiring ≤ 30 days'},
-            {value:'expired',  label:'Already expired'},
-            {value:'no_expiry',label:'No expiry set'},
-          ]}/>
-          <FilterSelect style={{flex:'1 1 130px'}} value={trafficFilter} onChange={setTrafficFilter} options={[
-            {value:'',         label:'Any traffic'},
-            {value:'over90',   label:'Usage > 90 %'},
-            {value:'over75',   label:'Usage > 75 %'},
-            {value:'over50',   label:'Usage > 50 %'},
-            {value:'unlimited',label:'Unlimited'},
-            {value:'unused',   label:'No usage'},
-          ]}/>
-          {hasFilters && (
-            <button onClick={clearFilters} style={{
-              display:'flex', alignItems:'center', gap:5, flexShrink:0,
-              padding:'0 10px', height:34, border:'1px solid var(--border)',
-              borderRadius:'var(--r-md)', background:'transparent',
-              color:'var(--muted)', fontSize:12, cursor:'pointer', whiteSpace:'nowrap',
-            }}>
-              <Icons.X size={11}/> Clear
-            </button>
-          )}
-          <span style={{marginLeft:'auto', fontSize:12, color:'var(--muted)', whiteSpace:'nowrap', flexShrink:0}}>
-            <b style={{color:'var(--text)'}}>{total}</b> user{total !== 1 ? 's' : ''}{hasFilters ? ' matched' : ''}
-          </span>
-        </div>
-
-        {/* ── Table ── */}
         <div style={{overflowX:'auto'}}>
-          <table className="tbl tbl-responsive">
+          <table className="tbl tbl-users">
             <thead>
               <tr>
-                <th style={{width:36, paddingRight:0}}>
-                  <input type="checkbox"
+                <th style={{width:34, paddingRight:0}}>
+                  <input type="checkbox" aria-label="Select all on this page"
                     checked={users.length > 0 && selected.size === users.length}
                     ref={el => { if (el) el.indeterminate = selected.size > 0 && selected.size < users.length; }}
-                    onChange={selectAll}
-                    style={{cursor:'pointer', accentColor:'var(--accent)'}}/>
+                    onChange={selectAll}/>
                 </th>
-                <SortTh col="name"    label="User"    sort={sortCol} dir={sortDir} onSort={handleSort} style={{width:'20%'}}/>
-                <th className="col-mobile-hide">App login</th>
-                <th className="col-mobile-hide">Inbounds</th>
-                <SortTh col="traffic" label="Traffic" sort={sortCol} dir={sortDir} onSort={handleSort} className="col-mobile-hide"/>
-                <SortTh col="expires" label="Expires" sort={sortCol} dir={sortDir} onSort={handleSort} className="col-mobile-hide"/>
-                <SortTh col="status"  label="Status"  sort={sortCol} dir={sortDir} onSort={handleSort}/>
-                {isAdmin && <th className="col-mobile-hide">Owner</th>}
-                <th style={{textAlign:'right'}}>Actions</th>
+                <SortTh col="name"    label="User"      sort={sortCol} dir={sortDir} onSort={handleSort}/>
+                <SortTh col="traffic" label="Data used" sort={sortCol} dir={sortDir} onSort={handleSort} style={{width:'30%'}}/>
+                <SortTh col="expires" label="Expires"   sort={sortCol} dir={sortDir} onSort={handleSort} className="hide-s"/>
+                <th className="hide-s">Devices</th>
+                <SortTh col="status"  label="Status"    sort={sortCol} dir={sortDir} onSort={handleSort}/>
               </tr>
             </thead>
             <tbody>
-              {loading && (
-                <tr><td colSpan={colSpan} style={{padding:40, textAlign:'center', color:'var(--muted)'}}>Loading…</td></tr>
-              )}
-              {!loading && users.map((u, i) => {
-                const pct = u.traffic_limit > 0 ? (u.traffic_used / u.traffic_limit) * 100 : 0;
-                const fillClass = pct > 90 ? 'full' : pct > 75 ? 'high' : '';
-                const isExpanded = expandedId === u.id;
-                const isSelected = selected.has(u.id);
-                const isExpiredStatus = u.status === 'expired' || (u.expires && new Date(u.expires) < new Date());
+              {loading && !users.length && <tr><td colSpan={6}><div className="empty">Loading…</div></td></tr>}
+              {users.map(u => {
+                const on = wide ? current && current.id === u.id : expandedId === u.id;
+                const end = userEnd(u);
                 return (
                   <React.Fragment key={u.id}>
-                    <tr style={{cursor:'pointer', background: isSelected ? 'var(--accent-tint)' : undefined}}
-                      onClick={() => toggleExpand(u.id)}>
+                    <tr className={on ? 'on' : ''} style={{cursor:'pointer'}} onClick={() => pickUser(u.id)}>
                       <td style={{paddingRight:0}} onClick={e => e.stopPropagation()}>
-                        <input type="checkbox" checked={isSelected}
-                          onChange={() => toggleSelect(u.id)}
-                          style={{cursor:'pointer', accentColor:'var(--accent)'}}/>
+                        <input type="checkbox" aria-label={`Select ${u.name}`} checked={selected.has(u.id)} onChange={() => toggleSelect(u.id)}/>
                       </td>
-                      <td className="td-main">
-                        <div className="user-cell">
-                          <Avatar name={u.name} i={i}/>
-                          <div style={{minWidth:0}}>
-                            <div style={{fontWeight:500,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{u.name}</div>
-                            <div style={{display:'flex',alignItems:'center',gap:4,flexWrap:'wrap'}}>
-                              <div className="user-email">{u.email || '—'}</div>
-                              {u.speed_limit_kbps > 0 && (
-                                <span title={`Speed limit: ${(u.speed_limit_kbps/1000).toFixed(u.speed_limit_kbps%1000===0?0:1)} Mbps`} style={{
-                                  display:'inline-flex', alignItems:'center', gap:2,
-                                  fontSize:10, fontWeight:600, padding:'1px 5px', borderRadius:3,
-                                  background:'oklch(72% 0.17 270/0.13)', color:'oklch(62% 0.2 270)',
-                                  fontFamily:'var(--font-mono)',
-                                }}>
-                                  <Icons.Zap size={9}/>
-                                  {u.speed_limit_kbps >= 1000
-                                    ? `${(u.speed_limit_kbps/1000).toFixed(u.speed_limit_kbps%1000===0?0:1)}M`
-                                    : `${u.speed_limit_kbps}k`}
-                                </span>
-                              )}
-                              {u.access_type && u.access_type !== 'both' && (
-                                <span title={u.access_type === 'sub'
-                                  ? 'Subscription link only — app sign-in is refused'
-                                  : 'App only — the subscription URL returns 403'} style={{
-                                  display:'inline-flex', alignItems:'center',
-                                  fontSize:10, fontWeight:600, padding:'1px 5px', borderRadius:3,
-                                  background:'var(--warn-tint, oklch(75% 0.15 75/0.13))',
-                                  color:'var(--warn)', fontFamily:'var(--font-mono)',
-                                }}>
-                                  {u.access_type === 'sub' ? 'SUB ONLY' : 'APP ONLY'}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
+                      <td>
+                        <button onClick={e => { e.stopPropagation(); pickUser(u.id); }} aria-expanded={wide ? undefined : on}
+                          style={{padding:0, border:0, background:'transparent', textAlign:'left', cursor:'pointer', overflowWrap:'anywhere'}}>
+                          <strong style={{fontSize:15}}>{u.name}</strong><br/>
+                          <span style={{fontSize:13, color:'var(--muted)'}}>{isAdmin ? (u.owner || 'Admin') : u.email}</span>
+                        </button>
                       </td>
-                      <td className="col-mobile-hide">
-                        <AppLoginCell user={u} pushToast={pushToast}/>
-                      </td>
-                      <td className="col-mobile-hide">
-                        <div style={{display:'flex', flexWrap:'wrap', gap:4}}>
-                          {(u.inbounds||[]).length === 0 && <span style={{color:'var(--muted)', fontSize:12}}>—</span>}
-                          {(u.inbounds||[]).map(ib => (
-                            <span key={ib.id} title={`${ib.proto} :${ib.port}`}
-                              className={`proto-chip ${(ib.proto||'').toLowerCase()}`}
-                              style={{fontSize:10.5, opacity: ib.enabled ? 1 : 0.45}}>
-                              {ib.tag}
-                            </span>
-                          ))}
-                        </div>
-                      </td>
-                      <td className="col-mobile-hide">
-                        {u.traffic_limit > 0 ? (
-                          <div className="meter">
-                            <div className="meter-bar">
-                              <div className={`meter-fill ${fillClass}`} style={{width:`${Math.min(100, pct)}%`}}/>
-                            </div>
-                            <div className="meter-meta">
-                              <span>{u.traffic_used} / {u.traffic_limit} GB</span>
-                              <span>{Math.round(pct)}%</span>
-                            </div>
-                          </div>
-                        ) : <span style={{color:'var(--muted)', fontSize:12}}>Unlimited</span>}
-                      </td>
-                      <td className="col-mobile-hide">
-                        {u.expires ? (() => {
-                          const diff = Math.ceil((new Date(u.expires) - Date.now()) / 86400000);
-                          const overdue = diff < 0;
-                          const soon    = !overdue && diff <= 7;
-                          const color   = overdue ? 'var(--danger)' : soon ? 'var(--warning,#f59e0b)' : 'var(--muted)';
-                          return (
-                            <div style={{lineHeight:1.35}}>
-                              <span className="mono" style={{fontSize:12, color:'var(--text-2)'}}>{u.expires}</span>
-                              <div style={{fontSize:11, color, fontWeight:600, marginTop:2}}>
-                                {overdue ? `${Math.abs(diff)}d overdue` : diff === 0 ? 'Today' : `${diff}d left`}
-                              </div>
-                            </div>
-                          );
-                        })() : <span style={{color:'var(--muted)', fontSize:12}}>—</span>}
-                      </td>
-                      <td><Badge kind={u.status}>{u.status ? u.status[0].toUpperCase()+u.status.slice(1) : '—'}</Badge></td>
-                      {isAdmin && (
-                        <td className="col-mobile-hide">
-                          {u.owner
-                            ? <span style={{display:'inline-flex',alignItems:'center',gap:4,fontSize:11.5,padding:'2px 8px',borderRadius:999,background:'var(--info-tint)',color:'var(--info)',fontWeight:500}}>{u.owner}</span>
-                            : <span style={{fontSize:11.5,color:'var(--muted)'}}>Admin</span>}
-                        </td>
-                      )}
-                      <td className="td-actions">
-                        <div className="row-actions">
-                          {/* Expand chevron — mobile only */}
-                          <button className="icon-btn-sm expand-chevron" title="Expand" onClick={e => { e.stopPropagation(); toggleExpand(u.id); }}>
-                            {isExpanded
-                              ? <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M6 15l6-6 6 6" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/></svg>
-                              : <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/></svg>
-                            }
-                          </button>
-                          {/* Desktop action buttons */}
-                          <button className="icon-btn-sm mobile-hide-action" title="Show QR / configs" onClick={e => { e.stopPropagation(); setQrUser(u); }}><Icons.QR size={14}/></button>
-                          <button className="icon-btn-sm mobile-hide-action" title="Copy all links" onClick={e => { e.stopPropagation(); copyAllLinks(u); }}><Icons.Copy size={14}/></button>
-                          <button className="icon-btn-sm mobile-hide-action" title="Copy subscription URL" onClick={e => { e.stopPropagation(); copySub(u); }}><Icons.Link size={14}/></button>
-                          <button className="icon-btn-sm mobile-hide-action" title="Edit user" onClick={e => { e.stopPropagation(); setEditUser(u); }}><Icons.Edit size={14}/></button>
-                          {isExpiredStatus && (
-                            <button className="icon-btn-sm mobile-hide-action" title="Renew (+30 days)" style={{color:'var(--accent)'}}
-                              onClick={e => { e.stopPropagation(); setRenewModal(u); }}>
-                              <Icons.Calendar size={14}/>
-                            </button>
-                          )}
-                          <button className="icon-btn-sm mobile-hide-action" title={u.status === 'active' ? 'Pause' : 'Activate'} onClick={e => { e.stopPropagation(); toggleStatus(u.id, u.status); }}><Icons.Power size={14}/></button>
-                          <button className="icon-btn-sm danger mobile-hide-action" title="Delete" onClick={e => { e.stopPropagation(); removeUser(u.id); }}><Icons.Trash size={14}/></button>
-                        </div>
-                      </td>
+                      <td><DataMeter u={u}/></td>
+                      <td className="hide-s" style={{fontWeight:600, color:end.color, whiteSpace:'nowrap'}}>{end.text}</td>
+                      <td className="hide-s" style={{whiteSpace:'nowrap'}}>{u.ip_limit > 0 ? `Up to ${u.ip_limit}` : 'Any'}</td>
+                      <td><UserStatus status={u.status}/></td>
                     </tr>
-
-                    {/* ── Mobile expand panel ── */}
-                    {isExpanded && (
-                      <tr className="mobile-expand-row">
-                        <td colSpan={colSpan} className="mobile-expand-td">
-                          <div className="mobile-expand-panel">
-
-                            {/* User data */}
-                            <div className="mobile-expand-data">
-                              <div className="mobile-expand-item">
-                                <span className="mobile-expand-label">Traffic</span>
-                                {u.traffic_limit > 0 ? (
-                                  <div className="meter" style={{flex:1}}>
-                                    <div className="meter-bar">
-                                      <div className={`meter-fill ${fillClass}`} style={{width:`${Math.min(100,pct)}%`}}/>
-                                    </div>
-                                    <div className="meter-meta">
-                                      <span>{u.traffic_used} / {u.traffic_limit} GB</span>
-                                      <span>{Math.round(pct)}%</span>
-                                    </div>
-                                  </div>
-                                ) : <span style={{color:'var(--muted)',fontSize:12}}>Unlimited</span>}
-                              </div>
-                              <div className="mobile-expand-item">
-                                <span className="mobile-expand-label">Expires</span>
-                                {u.expires ? (() => {
-                                  const diff = Math.ceil((new Date(u.expires) - Date.now()) / 86400000);
-                                  const overdue = diff < 0;
-                                  const soon = !overdue && diff <= 7;
-                                  const color = overdue ? 'var(--danger)' : soon ? 'var(--warning,#f59e0b)' : 'var(--muted)';
-                                  return (
-                                    <div style={{lineHeight:1.4}}>
-                                      <span className="mono" style={{fontSize:12,color:'var(--text-2)'}}>{u.expires}</span>
-                                      <div style={{fontSize:11,color,fontWeight:600,marginTop:1}}>
-                                        {overdue ? `${Math.abs(diff)}d overdue` : diff === 0 ? 'Today' : `${diff}d left`}
-                                      </div>
-                                    </div>
-                                  );
-                                })() : <span style={{color:'var(--muted)',fontSize:12}}>—</span>}
-                              </div>
-                              <div className="mobile-expand-item">
-                                <span className="mobile-expand-label">App login</span>
-                                <AppLoginCell user={u} pushToast={pushToast} compact/>
-                              </div>
-                              <div className="mobile-expand-item">
-                                <span className="mobile-expand-label">Inbounds</span>
-                                <div style={{display:'flex',flexWrap:'wrap',gap:4,flex:1}}>
-                                  {(u.inbounds||[]).length === 0
-                                    ? <span style={{color:'var(--muted)',fontSize:12}}>—</span>
-                                    : (u.inbounds||[]).map(ib => (
-                                        <span key={ib.id} className={`proto-chip ${(ib.proto||'').toLowerCase()}`}
-                                          style={{fontSize:10.5,opacity:ib.enabled?1:0.45}}>
-                                          {ib.tag}
-                                        </span>
-                                      ))
-                                  }
-                                </div>
-                              </div>
-                              {isAdmin && (
-                                <div className="mobile-expand-item">
-                                  <span className="mobile-expand-label">Owner</span>
-                                  {u.owner
-                                    ? <span style={{display:'inline-flex',alignItems:'center',gap:4,fontSize:11.5,padding:'2px 8px',borderRadius:999,background:'var(--info-tint)',color:'var(--info)',fontWeight:500}}>{u.owner}</span>
-                                    : <span style={{fontSize:11.5,color:'var(--muted)'}}>Admin</span>}
-                                </div>
-                              )}
-                            </div>
-
-                            {/* All action buttons */}
-                            <div className="mobile-expand-actions">
-                              <button onClick={e => { e.stopPropagation(); setQrUser(u); }}>
-                                <Icons.QR size={15}/><span>QR</span>
-                              </button>
-                              <button onClick={e => { e.stopPropagation(); copyAllLinks(u); }}>
-                                <Icons.Copy size={15}/><span>Copy Links</span>
-                              </button>
-                              <button onClick={e => { e.stopPropagation(); copySub(u); }}>
-                                <Icons.Link size={15}/><span>Sub URL</span>
-                              </button>
-                              <button onClick={e => { e.stopPropagation(); setEditUser(u); }}>
-                                <Icons.Edit size={15}/><span>Edit</span>
-                              </button>
-                              {isExpiredStatus && (
-                                <button onClick={e => { e.stopPropagation(); setRenewModal(u); }}>
-                                  <Icons.Calendar size={15}/><span>Renew</span>
-                                </button>
-                              )}
-                              <button onClick={e => { e.stopPropagation(); toggleStatus(u.id, u.status); }}>
-                                <Icons.Power size={15}/><span>{u.status === 'active' ? 'Pause' : 'Activate'}</span>
-                              </button>
-                              <button className="danger" onClick={e => { e.stopPropagation(); removeUser(u.id); }}>
-                                <Icons.Trash size={15}/><span>Delete</span>
-                              </button>
-                            </div>
-
-                          </div>
-                        </td>
-                      </tr>
-                    )}
+                    {on && !wide && <tr className="expand-row"><td colSpan={6} style={{padding:20}}><div className="expand">{detail(u)}</div></td></tr>}
                   </React.Fragment>
                 );
               })}
               {!loading && users.length === 0 && (
-                <tr><td colSpan={colSpan} style={{padding:40, textAlign:'center', color:'var(--muted)'}}>
-                  {hasFilters ? 'No users match the current filters.' : 'No users yet.'}
-                </td></tr>
+                <tr><td colSpan={6}><div className="empty">
+                  {hasFilters ? <><strong>Nobody matches</strong>Change or clear the filters.</> : <><strong>No users yet</strong>Create the first one with New user.</>}
+                </div></td></tr>
               )}
             </tbody>
           </table>
         </div>
 
-        {/* ── Pagination footer ── */}
-        <div style={{
-          padding:'10px 16px', borderTop:'1px solid var(--border-soft)',
-          display:'flex', alignItems:'center', justifyContent:'space-between',
-          flexWrap:'wrap', gap:8, fontSize:12.5, color:'var(--muted)',
-        }}>
-          <div style={{display:'flex', alignItems:'center', gap:10, flexWrap:'wrap'}}>
-            <span>
-              Page <b style={{color:'var(--text)'}}>{page}</b> of <b style={{color:'var(--text)'}}>{pages}</b>
-              {' '}·{' '}
-              <b style={{color:'var(--text)'}}>{total}</b> user{total !== 1 ? 's' : ''}
-              {hasFilters ? ' matched' : ''}
-            </span>
-            <label style={{display:'flex', alignItems:'center', gap:5, fontSize:12, color:'var(--muted)'}}>
-              Per page:
-              <select value={perPage} onChange={e => { const n=Number(e.target.value); setPerPage(n); setPage(1); load(1, n); }}
-                style={{
-                  height:28, padding:'0 8px', border:'1px solid var(--border)',
-                  borderRadius:'var(--r-md)', background:'var(--surface-2)',
-                  color:'var(--text)', fontSize:12, cursor:'pointer', outline:'none',
-                  colorScheme:'dark',
-                }}>
-                {[10,20,30,40,50].map(n => <option key={n} value={n}>{n}</option>)}
-              </select>
-            </label>
-          </div>
-          <div style={{display:'flex', alignItems:'center', gap:4}}>
-            <button onClick={() => goToPage(1)} disabled={page <= 1}
-              style={{padding:'3px 8px', borderRadius:'var(--r-md)', border:'1px solid var(--border)',
-                background:'var(--surface-2)', color:'var(--text)', cursor: page<=1 ? 'default':'pointer',
-                opacity: page<=1 ? 0.4 : 1, fontSize:12}}>«</button>
-            <button onClick={() => goToPage(page - 1)} disabled={page <= 1}
-              style={{padding:'3px 8px', borderRadius:'var(--r-md)', border:'1px solid var(--border)',
-                background:'var(--surface-2)', color:'var(--text)', cursor: page<=1 ? 'default':'pointer',
-                opacity: page<=1 ? 0.4 : 1, fontSize:12}}>‹ Prev</button>
-
-            {/* page number buttons — show up to 5 around current page */}
-            {Array.from({length: pages}, (_,i) => i+1)
-              .filter(p => p === 1 || p === pages || Math.abs(p - page) <= 2)
-              .reduce((acc, p, idx, arr) => {
-                if (idx > 0 && p - arr[idx-1] > 1) acc.push('…');
-                acc.push(p);
-                return acc;
-              }, [])
-              .map((p, idx) => p === '…'
-                ? <span key={`e${idx}`} style={{padding:'0 4px', fontSize:12, color:'var(--muted)'}}>…</span>
-                : <button key={p} onClick={() => goToPage(p)}
-                    style={{
-                      padding:'3px 8px', borderRadius:'var(--r-md)', fontSize:12,
-                      border: p === page ? '1px solid var(--accent)' : '1px solid var(--border)',
-                      background: p === page ? 'var(--accent-tint)' : 'var(--surface-2)',
-                      color: p === page ? 'var(--accent)' : 'inherit',
-                      fontWeight: p === page ? 600 : 400, cursor:'pointer',
-                    }}>{p}</button>
-              )
-            }
-
-            <button onClick={() => goToPage(page + 1)} disabled={page >= pages}
-              style={{padding:'3px 8px', borderRadius:'var(--r-md)', border:'1px solid var(--border)',
-                background:'var(--surface-2)', color:'var(--text)', cursor: page>=pages ? 'default':'pointer',
-                opacity: page>=pages ? 0.4 : 1, fontSize:12}}>Next ›</button>
-            <button onClick={() => goToPage(pages)} disabled={page >= pages}
-              style={{padding:'3px 8px', borderRadius:'var(--r-md)', border:'1px solid var(--border)',
-                background:'var(--surface-2)', color:'var(--text)', cursor: page>=pages ? 'default':'pointer',
-                opacity: page>=pages ? 0.4 : 1, fontSize:12}}>»</button>
-          </div>
+        {/* ── Pages ── */}
+        <div className="pager">
+          <label style={{display:'flex', alignItems:'center', gap:8}}>Show
+            <select className="select" value={perPage} style={{width:'auto', minHeight:36, padding:'4px 8px'}}
+              onChange={e => { const n = Number(e.target.value); setPerPage(n); setPage(1); load(1, n); }}>
+              {[10, 20, 30, 40, 50].map(n => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+          {pages > 1 && (
+            <div style={{display:'flex', flexWrap:'wrap', gap:6}}>
+              <button className="btn btn-sm" onClick={() => goToPage(page - 1)} disabled={page <= 1}>Back</button>
+              {Array.from({length: pages}, (_, i) => i + 1)
+                .filter(p => p === 1 || p === pages || Math.abs(p - page) <= 1)
+                .map(p => <button key={p} className="btn btn-sm" aria-current={p === page ? 'page' : undefined} onClick={() => goToPage(p)}>{p}</button>)}
+              <button className="btn btn-sm" onClick={() => goToPage(page + 1)} disabled={page >= pages}>Next</button>
+            </div>
+          )}
         </div>
+      </section>
+      {wide && current && <aside className="card side" aria-label="Selected user">{detail(current)}</aside>}
       </div>
 
       {addOpen && (
@@ -1027,8 +806,8 @@ const UsersPage = ({ addOpen, setAddOpen, pushToast, inboundList, role }) => {
 // the only explanation the operator gets of what the restriction actually does.
 const ACCESS_TYPE_OPTIONS = [
   { val: 'both', label: 'Both',         hint: 'Subscription link and the app' },
-  { val: 'sub',  label: 'Subscription', hint: 'Link only — app sign-in refused' },
-  { val: 'app',  label: 'App',          hint: 'App only — link returns 403' },
+  { val: 'sub',  label: 'Subscription', hint: 'Link only, the app cannot sign in' },
+  { val: 'app',  label: 'App',          hint: 'App only, the link is switched off' },
 ];
 
 const AccessTypePicker = ({ value, onChange }) => (
@@ -1050,7 +829,7 @@ const AccessTypePicker = ({ value, onChange }) => (
               style={{accentColor:'var(--accent)'}}/>
             {opt.label}
           </span>
-          <span style={{fontSize:10.5, color:'var(--muted)', paddingLeft:22}}>{opt.hint}</span>
+          <span style={{fontSize:12, color:'var(--muted)', paddingLeft:22}}>{opt.hint}</span>
         </label>
       ))}
     </div>
@@ -1124,16 +903,16 @@ const AddUserModal = ({ onClose, onCreate, inboundList, defaultQuota = 100, defa
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={e => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
         <div className="modal-head">
           <div>
-            <div className="modal-title">Provision new user</div>
+            <div className="modal-title">New user</div>
             <div style={{fontSize:12, color:'var(--muted)', marginTop:2}}>Assign to one or more inbounds</div>
           </div>
-          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={15}/></button>
+          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={16}/></button>
         </div>
         <div className="modal-body">
-          {err && <div style={{background:'var(--danger-tint)', color:'var(--danger)', borderRadius:'var(--r-md)', padding:'8px 12px', fontSize:12.5, marginBottom:4}}>{err}</div>}
+          {err && <div style={{background:'var(--danger-tint)', color:'var(--danger)', borderRadius:'var(--r-md)', padding:'8px 12px', fontSize:13, marginBottom:4}}>{err}</div>}
           {isAdminRole && (
             <div className="field">
               <label className="field-label">Reseller</label>
@@ -1172,19 +951,18 @@ const AddUserModal = ({ onClose, onCreate, inboundList, defaultQuota = 100, defa
 
           <div className="field-row">
             <div className="field">
-              <label className="field-label">Traffic limit (GB, 0=∞)</label>
+              <label className="field-label">Data limit in GB, 0 for none</label>
               <input className="input mono" type="number" min={0} value={limit} onChange={e => setLimit(e.target.value)}/>
             </div>
             <div className="field">
-              <label className="field-label">IP / device limit (0=∞)</label>
+              <label className="field-label">Device limit, 0 for none</label>
               <input className="input mono" type="number" min={0} value={ipLimit} onChange={e => setIpLimit(e.target.value)}/>
             </div>
           </div>
 
           <div className="field">
             <label className="field-label">
-              <Icons.Zap size={12} style={{marginRight:4, verticalAlign:'middle'}}/>
-              Speed limit (Mbps, 0=∞)
+              Speed limit in Mbps, 0 for none
             </label>
             <input className="input mono" type="number" min={0} step={0.1} value={speedLimit}
               onChange={e => setSpeedLimit(e.target.value)}
@@ -1230,16 +1008,16 @@ const AddUserModal = ({ onClose, onCreate, inboundList, defaultQuota = 100, defa
 
           <div style={{
             background:'var(--surface-2)', border:'1px solid var(--border)', borderRadius:'var(--r-md)',
-            padding:'9px 11px', fontSize:11.5, color:'var(--muted)', fontFamily:'var(--font-mono)',
+            padding:'9px 11px', fontSize:12, color:'var(--muted)', fontFamily:'var(--font-mono)',
             display:'flex', alignItems:'center', gap:8, marginTop:2,
           }}>
-            <Icons.Key size={13}/> UUID · subscription URL · app login (pvb…) all generated automatically
+            <Icons.Key size={16}/> UUID · subscription URL · app login (pvb…) all generated automatically
           </div>
         </div>
         <div className="modal-foot">
           <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
           <button className="btn btn-primary" onClick={create} disabled={!name || saving}>
-            <Icons.Check size={14}/> {saving ? 'Creating…' : 'Create user'}
+            <Icons.Check size={16}/> {saving ? 'Creating…' : 'Create user'}
           </button>
         </div>
       </div>
@@ -1334,7 +1112,11 @@ const EditUserModal = ({ user, onClose, onSave, inboundList, pushToast }) => {
       body: JSON.stringify(body)
     })
       .then(r => r.json())
-      .then(d => { setSaving(false); onSave(d.xray); })
+      .then(d => {
+        setSaving(false);
+        if (d.error) { pushToast(d.error); return; }
+        onSave(d.xray);
+      })
       .catch(() => setSaving(false));
   };
 
@@ -1342,15 +1124,15 @@ const EditUserModal = ({ user, onClose, onSave, inboundList, pushToast }) => {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={e => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}>
         <div className="modal-head">
           <div>
             <div className="modal-title">Edit user</div>
             <div style={{fontSize:12, color:'var(--muted)', marginTop:2}}>
-              <span className="mono" style={{fontSize:11}}>{user.uuid}</span>
+              <span className="mono" style={{fontSize:12}}>{user.uuid}</span>
             </div>
           </div>
-          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={15}/></button>
+          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={16}/></button>
         </div>
         <div className="modal-body">
           <div className="field-row">
@@ -1369,13 +1151,13 @@ const EditUserModal = ({ user, onClose, onSave, inboundList, pushToast }) => {
             <label className="field-label" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <span>Xray UUID</span>
               <button onClick={() => { setEditingUuid(v => !v); setNewUuid(user.uuid); }}
-                style={{ fontSize: 11, color: 'var(--accent)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
-                {editingUuid ? 'Cancel' : '✏ Change'}
+                style={{ fontSize:12, color: 'var(--accent)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
+                {editingUuid ? 'Cancel' : 'Change'}
               </button>
             </label>
             {!editingUuid ? (
               <div style={{
-                fontFamily: 'var(--font-mono)', fontSize: 11.5, padding: '7px 10px',
+                fontFamily: 'var(--font-mono)', fontSize:12, padding: '7px 10px',
                 background: 'var(--surface-2)', border: '1px solid var(--border)',
                 borderRadius: 'var(--r-md)', color: 'var(--muted)',
               }}>{user.uuid}</div>
@@ -1384,16 +1166,16 @@ const EditUserModal = ({ user, onClose, onSave, inboundList, pushToast }) => {
                 <input className="input mono" style={{ flex: 1, fontSize: 12 }}
                   value={newUuid} onChange={e => setNewUuid(e.target.value)}
                   placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"/>
-                <button className="btn btn-ghost" style={{ fontSize: 11, padding: '5px 8px' }}
+                <button className="btn btn-ghost" style={{ fontSize:12, padding: '5px 8px' }}
                   onClick={genNewUuid} title="Generate new UUID">↻</button>
-                <button className="btn btn-primary" style={{ fontSize: 11, padding: '5px 10px' }}
+                <button className="btn btn-primary" style={{ fontSize:12, padding: '5px 10px' }}
                   onClick={changeUuid} disabled={uuidSaving || !newUuid || newUuid === user.uuid}>
                   {uuidSaving ? '…' : 'Apply'}
                 </button>
               </div>
             )}
             {editingUuid && (
-              <div style={{ fontSize: 11, color: 'var(--warn)', marginTop: 3 }}>
+              <div style={{ fontSize:12, color: 'var(--warn)', marginTop: 3 }}>
                 Changing UUID will invalidate the user's existing client configs — they must reimport.
               </div>
             )}
@@ -1402,7 +1184,7 @@ const EditUserModal = ({ user, onClose, onSave, inboundList, pushToast }) => {
           {/* App login credentials */}
           <AppLoginEditor user={user} pushToast={pushToast}/>
           {accessType === 'sub' && (
-            <div style={{fontSize:11, color:'var(--warn)', marginTop:-6, marginBottom:10}}>
+            <div style={{fontSize:12, color:'var(--warn)', marginTop:-6, marginBottom:10}}>
               Disabled — this account is set to Subscription only, so the app refuses these credentials.
             </div>
           )}
@@ -1434,19 +1216,18 @@ const EditUserModal = ({ user, onClose, onSave, inboundList, pushToast }) => {
 
           <div className="field-row">
             <div className="field">
-              <label className="field-label">Traffic limit (GB, 0=∞)</label>
+              <label className="field-label">Data limit in GB, 0 for none</label>
               <input className="input mono" type="number" min={0} value={limit} onChange={e => setLimit(e.target.value)}/>
             </div>
             <div className="field">
-              <label className="field-label">IP / device limit (0=∞)</label>
+              <label className="field-label">Device limit, 0 for none</label>
               <input className="input mono" type="number" min={0} value={ipLimit} onChange={e => setIpLimit(e.target.value)}/>
             </div>
           </div>
 
           <div className="field">
             <label className="field-label">
-              <Icons.Zap size={12} style={{marginRight:4, verticalAlign:'middle'}}/>
-              Speed limit (Mbps, 0=∞)
+              Speed limit in Mbps, 0 for none
             </label>
             <input className="input mono" type="number" min={0} step={0.1} value={speedLimit}
               onChange={e => setSpeedLimit(e.target.value)}
@@ -1470,27 +1251,27 @@ const EditUserModal = ({ user, onClose, onSave, inboundList, pushToast }) => {
                 borderRadius:'var(--r-md)', padding:'7px 10px',
               }}>
                 <span style={{
-                  flex:1, fontSize:11.5, fontFamily:'var(--font-mono)',
+                  flex:1, fontSize:12, fontFamily:'var(--font-mono)',
                   color:'var(--text-2)', overflow:'hidden', textOverflow:'ellipsis',
                   whiteSpace:'nowrap',
                 }}>{subUrl}</span>
                 <button className="icon-btn-sm" title="Copy subscription URL" onClick={() => {
                   copyText(subUrl).then(() => pushToast('Subscription URL copied'));
-                }}><Icons.Copy size={12}/></button>
+                }}><Icons.Copy size={16}/></button>
                 <a href={subUrl} target="_blank" rel="noreferrer" className="icon-btn-sm" title="Open in new tab"
                    style={{display:'flex', alignItems:'center', justifyContent:'center'}}>
-                  <Icons.Up size={12} style={{transform:'rotate(45deg)'}}/>
+                  <Icons.Up size={16} style={{transform:'rotate(45deg)'}}/>
                 </a>
               </div>
               <div style={{display:'flex', alignItems:'center', justifyContent:'space-between', marginTop:4}}>
-                <span style={{fontSize:11, color: accessType === 'app' ? 'var(--warn)' : 'var(--muted)'}}>
+                <span style={{fontSize:12, color: accessType === 'app' ? 'var(--warn)' : 'var(--muted)'}}>
                   {accessType === 'app'
-                    ? 'Disabled — this account is set to App only, so this URL returns 403'
+                    ? 'Switched off, because this account may only use the app'
                     : 'Import into your client app for automatic config updates'}
                 </span>
                 <button
                   onClick={resetSubToken}
-                  style={{fontSize:11, color:'var(--warn)', background:'none', border:'none', cursor:'pointer', padding:0}}
+                  style={{fontSize:12, color:'var(--warn)', background:'none', border:'none', cursor:'pointer', padding:0}}
                   title="Regenerate token — invalidates the current URL"
                 >↻ Regenerate</button>
               </div>
@@ -1509,7 +1290,7 @@ const EditUserModal = ({ user, onClose, onSave, inboundList, pushToast }) => {
               value={subNote}
               onChange={e => setSubNote(e.target.value)}
             />
-            <div style={{fontSize:11, color:'var(--muted)', marginTop:3}}>
+            <div style={{fontSize:12, color:'var(--muted)', marginTop:3}}>
               Appears as an extra entry in the subscription list alongside remaining data &amp; days.
             </div>
           </div>
@@ -1522,7 +1303,7 @@ const EditUserModal = ({ user, onClose, onSave, inboundList, pushToast }) => {
           }}>
             <div>
               <div style={{fontSize:13, fontWeight:500}}>Reset traffic counter</div>
-              <div style={{fontSize:11.5, color:'var(--muted)', marginTop:2}}>
+              <div style={{fontSize:12, color:'var(--muted)', marginTop:2}}>
                 Currently {user.traffic_used} GB used
               </div>
             </div>
@@ -1535,7 +1316,7 @@ const EditUserModal = ({ user, onClose, onSave, inboundList, pushToast }) => {
             borderRadius:'var(--r-lg)', padding:'12px 14px',
             display:'flex', flexDirection:'column', gap:10, marginTop:2,
           }}>
-            <div style={{fontSize:12.5, fontWeight:600, color:'var(--text)'}}>Access Control</div>
+            <div style={{fontSize:13, fontWeight:600, color:'var(--text)'}}>Access Control</div>
 
             <div className="field" style={{marginBottom:0}}>
               <label className="field-label">Filter mode</label>
@@ -1584,7 +1365,7 @@ const EditUserModal = ({ user, onClose, onSave, inboundList, pushToast }) => {
         <div className="modal-foot">
           <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
           <button className="btn btn-primary" onClick={save} disabled={!name || saving}>
-            <Icons.Check size={14}/> {saving ? 'Saving…' : 'Save changes'}
+            <Icons.Check size={16}/> {saving ? 'Saving…' : 'Save changes'}
           </button>
         </div>
       </div>
@@ -1615,13 +1396,13 @@ const QRModal = ({ user, onClose, pushToast }) => {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={e => e.stopPropagation()} style={{width:440}}>
+      <div className="modal" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()} style={{width:440}}>
         <div className="modal-head">
           <div>
             <div className="modal-title">Client configs</div>
             <div style={{fontSize:12, color:'var(--muted)', marginTop:2}}>{user.name}</div>
           </div>
-          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={15}/></button>
+          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={16}/></button>
         </div>
         <div className="modal-body" style={{alignItems:'center', gap:14}}>
 
@@ -1635,7 +1416,7 @@ const QRModal = ({ user, onClose, pushToast }) => {
                   style={{
                     padding:'4px 10px', borderRadius:'var(--r-sm)', fontSize:12, fontWeight:500,
                     cursor:'pointer', border:'1px solid var(--border)',
-                    background: activeTag === l.tag ? 'var(--accent)' : 'var(--surface-2)',
+                    background: activeTag === l.tag ? 'var(--fill)' : 'var(--surface-2)',
                     color: activeTag === l.tag ? '#fff' : 'var(--text-2)',
                     transition:'all 0.12s',
                   }}
@@ -1655,13 +1436,13 @@ const QRModal = ({ user, onClose, pushToast }) => {
               <div style={{
                 width:'100%',
                 background:'var(--surface-2)', border:'1px solid var(--border)', borderRadius:'var(--r-md)',
-                padding:'10px 12px', fontFamily:'var(--font-mono)', fontSize:11,
+                padding:'10px 12px', fontSize:12,
                 color:'var(--text-2)', wordBreak:'break-all', display:'flex', alignItems:'flex-start', gap:8
               }}>
                 <span style={{flex:1}}>{activeLink}</span>
                 <button className="icon-btn-sm" onClick={() => {
                   copyText(activeLink).then(() => pushToast('Config copied'));
-                }} title="Copy"><Icons.Copy size={13}/></button>
+                }} title="Copy"><Icons.Copy size={16}/></button>
               </div>
             </>
           ) : (
@@ -1677,7 +1458,7 @@ const QRModal = ({ user, onClose, pushToast }) => {
               display:'flex', flexDirection:'column', gap:10,
             }}>
               <div style={{display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:6}}>
-                <div style={{fontSize:11.5, fontWeight:600, color:'var(--text-2)', textTransform:'uppercase', letterSpacing:'0.06em'}}>
+                <div style={{fontSize:12, fontWeight:600, color:'var(--text-2)'}}>
                   Subscription
                 </div>
                 {/* Relay selector tabs */}
@@ -1685,9 +1466,9 @@ const QRModal = ({ user, onClose, pushToast }) => {
                   <div style={{display:'flex', gap:4}}>
                     {subUrls.map((s, i) => (
                       <button key={i} onClick={() => setActiveSubUrl(s.url)} style={{
-                        padding:'2px 8px', borderRadius:'var(--r-sm)', fontSize:11, fontWeight:500, cursor:'pointer',
+                        padding:'2px 8px', borderRadius:'var(--r-sm)', fontSize:12, fontWeight:500, cursor:'pointer',
                         border:'1px solid var(--border)',
-                        background: activeSubUrl === s.url ? 'var(--accent)' : 'var(--surface-2)',
+                        background: activeSubUrl === s.url ? 'var(--fill)' : 'var(--surface-2)',
                         color: activeSubUrl === s.url ? '#fff' : 'var(--text-2)',
                       }}>{s.name}</button>
                     ))}
@@ -1710,22 +1491,22 @@ const QRModal = ({ user, onClose, pushToast }) => {
                     borderRadius:'var(--r-md)', padding:'7px 10px', minWidth:0,
                   }}>
                     <span style={{
-                      flex:1, minWidth:0, fontSize:10.5, fontFamily:'var(--font-mono)',
+                      flex:1, minWidth:0, fontSize:12, fontFamily:'var(--font-mono)',
                       color:'var(--accent)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap',
                     }}>{activeSubUrl}</span>
                     <button className="icon-btn-sm" title="Copy" onClick={() => {
                       copyText(activeSubUrl).then(() => pushToast('Subscription URL copied'));
-                    }}><Icons.Copy size={12}/></button>
+                    }}><Icons.Copy size={16}/></button>
                   </div>
-                  <div style={{fontSize:11, color:'var(--muted)'}}>
+                  <div style={{fontSize:12, color:'var(--muted)'}}>
                     Paste into your client for automatic updates · updates every 12 h
                     {subUrls.length > 1 && <span style={{marginLeft:6, color:'var(--accent)'}}>· {subUrls.length} URLs available</span>}
                   </div>
                   {/* Copy all URLs */}
                   {subUrls.length > 1 && (
-                    <button className="btn btn-ghost" style={{fontSize:11, padding:'3px 8px', alignSelf:'flex-start'}}
+                    <button className="btn btn-ghost" style={{fontSize:12, padding:'3px 8px', alignSelf:'flex-start'}}
                       onClick={() => copyText(subUrls.map(s => s.url).join('\n')).then(() => pushToast('All sub URLs copied'))}>
-                      <Icons.Copy size={11}/> Copy all
+                      <Icons.Copy size={16}/> Copy all
                     </button>
                   )}
                 </div>
@@ -1739,12 +1520,12 @@ const QRModal = ({ user, onClose, pushToast }) => {
             <button className="btn btn-ghost" onClick={() => {
               const all = allLinks.map(l => l.link).join('\n');
               copyText(all).then(() => pushToast(`${allLinks.length} links copied`));
-            }}><Icons.Copy size={14}/> Copy all</button>
+            }}><Icons.Copy size={16}/> Copy all</button>
           )}
           {activeLink && (
             <button className="btn btn-primary" onClick={() => {
               copyText(activeLink).then(() => pushToast('Config copied to clipboard'));
-            }}><Icons.Copy size={14}/> Copy config</button>
+            }}><Icons.Copy size={16}/> Copy config</button>
           )}
         </div>
       </div>
@@ -1775,13 +1556,13 @@ const BulkActionModal = ({ action, count, busy, onConfirm, onClose }) => {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" style={{maxWidth:380}} onClick={e => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" style={{maxWidth:380}} onClick={e => e.stopPropagation()}>
         <div className="modal-head">
           <div>
             <div className="modal-title">{title}</div>
             <div style={{fontSize:12, color:'var(--muted)', marginTop:2}}>Applies to {count} selected user{count !== 1 ? 's' : ''}</div>
           </div>
-          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={15}/></button>
+          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={16}/></button>
         </div>
         <div className="modal-body">
           {isExtend && (
@@ -1789,7 +1570,7 @@ const BulkActionModal = ({ action, count, busy, onConfirm, onClose }) => {
               <label className="field-label">Days to add</label>
               <input className="input" type="number" min={1} value={days}
                 onChange={e => setDays(e.target.value)} autoFocus/>
-              <span style={{fontSize:11.5, color:'var(--muted)', marginTop:4}}>
+              <span style={{fontSize:12, color:'var(--muted)', marginTop:4}}>
                 Adds days to current expiry (or from today if already expired)
               </span>
             </div>
@@ -1806,7 +1587,7 @@ const BulkActionModal = ({ action, count, busy, onConfirm, onClose }) => {
               <label className="field-label">Traffic limit (GB)</label>
               <input className="input" type="number" min={1} value={gb}
                 onChange={e => setGb(e.target.value)} autoFocus/>
-              <span style={{fontSize:11.5, color:'var(--muted)', marginTop:4}}>
+              <span style={{fontSize:12, color:'var(--muted)', marginTop:4}}>
                 Sets a new limit and resets used traffic to 0
               </span>
             </div>
@@ -1835,13 +1616,13 @@ const RenewModal = ({ user, onConfirm, onClose }) => {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" style={{maxWidth:360}} onClick={e => e.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" style={{maxWidth:360}} onClick={e => e.stopPropagation()}>
         <div className="modal-head">
           <div>
             <div className="modal-title">Renew user</div>
             <div style={{fontSize:12, color:'var(--muted)', marginTop:2}}>{user.name}</div>
           </div>
-          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={15}/></button>
+          <button className="icon-btn-sm" onClick={onClose}><Icons.X size={16}/></button>
         </div>
         <div className="modal-body">
           <div className="field">
@@ -1857,7 +1638,7 @@ const RenewModal = ({ user, onConfirm, onClose }) => {
             </div>
             <input className="input" type="number" min={1} value={days}
               onChange={e => setDays(Number(e.target.value))}/>
-            <span style={{fontSize:11.5, color:'var(--muted)', marginTop:4}}>
+            <span style={{fontSize:12, color:'var(--muted)', marginTop:4}}>
               Added from today if expired, or appended to current expiry
             </span>
           </div>
