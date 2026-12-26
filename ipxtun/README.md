@@ -5,7 +5,7 @@ Backhaul Premium `ipx`/`tun` setup. Same idea, same config shape, original code:
 no licence, no activation, no server to call home to, and nothing that can decide
 to disconnect you every ten seconds.
 
-Written in Go with **zero external dependencies** — it builds offline with
+Written in Go with **zero external dependencies**: it builds offline with
 nothing but a Go toolchain.
 
 ## What it does
@@ -18,7 +18,7 @@ not look like a tunnel on the wire:
 | Profile | What goes on the wire | Use when |
 |---|---|---|
 | `bip` | Bare IP packets with a custom protocol number. **No port at all.** | Default. Nothing for a port-based filter to match. |
-| `icmp` | ICMP echo replies — indistinguishable from ping traffic at a glance | Ports are blocked but ping works |
+| `icmp` | ICMP echo replies, indistinguishable from ping traffic at a glance | Ports are blocked but ping works |
 | `ipip` | Protocol 4 (IP-in-IP) | Provider passes IPIP but not odd protocol numbers |
 | `gre` | Protocol 47 with a real GRE header | Provider expects to see GRE |
 | `udp` | Ordinary UDP datagrams | Raw sockets unavailable (some VPS/containers), or peer is behind NAT |
@@ -42,7 +42,7 @@ the test suite, and refuses to install if anything fails. Configs land in
 
 The configs in `configs/` ship with the placeholder
 `REPLACE-ME-run-openssl-rand-base64-32`. **The tunnel will not start until you
-replace it.** That is deliberate — a shipped default key is not a key.
+replace it.** That is deliberate: a shipped default key is not a key.
 
 ```bash
 ipxtun -genpsk            # or: openssl rand -base64 32
@@ -58,7 +58,7 @@ where someone pressed Enter shares one key, and that script gets passed around.
 Do not carry it over.
 
 The example addresses in `configs/` are RFC 5737 documentation ranges
-(`203.0.113.x`, `198.51.100.x`) and are equally placeholders — put your two
+(`203.0.113.x`, `198.51.100.x`) and are equally placeholders, so put your two
 servers' real public IPs in before starting anything.
 
 ## Bring a tunnel up
@@ -94,7 +94,7 @@ IPXTUN_CHECK_COEXIST=1 go test -run Coexist ./...
 The one thing that could still overlap is the `bip` protocol number. The configs
 use 253 and 254, reserved for experimental use, which backhaul is unlikely to
 have chosen. If it did pick the same number, both programs receive copies of
-each other's packets and discard them as unauthenticated — wasted CPU and a
+each other's packets and discard them as unauthenticated: wasted CPU and a
 climbing `auth_failed` counter, but not a broken tunnel. Change `ip_proto` on
 both ends if you see that.
 
@@ -124,7 +124,7 @@ systemctl disable --now backhaul-kharej1235    # on the Kharej box
 ```
 
 Then in the Iran config, drop the 10000 offset from the listen side of each
-mapping — `18080=8081` becomes `8080=8081`, and so on — and restart:
+mapping (`18080=8081` becomes `8080=8081`, and so on) and restart:
 
 ```bash
 ipxtunctl restart iran_bip
@@ -232,7 +232,7 @@ The encapsulation adds a fixed amount per packet:
 | `gre` | 56 bytes | 1444 |
 | `icmp`, `udp` | 60 bytes | 1440 |
 
-The shipped configs use **1320**, matching your current setup — a safe value
+The shipped configs use **1320**, matching your current setup, a safe value
 that survives PPPoE and other encapsulation along the way. Raising it toward the
 maximum gives more throughput per packet, but if the path cannot carry the
 larger frames you get a tunnel that passes small packets and silently drops
@@ -252,7 +252,7 @@ There is no session to lose. The tunnel is stateless: every packet carries
 everything needed to authenticate it, so there is no handshake, no connection
 state, and nothing to time out. If the peer reboots, changes address, or drops
 off the network for an hour, packets simply start arriving again and the tunnel
-resumes — no reconnect, no backoff, no restart.
+resumes: no reconnect, no backoff, no restart.
 
 The heartbeat exists only to measure round-trip time and to report peer
 reachability on the health endpoint. If heartbeats stop, the tunnel keeps
@@ -274,7 +274,7 @@ as a load-balancer or monitoring check.
 ## Troubleshooting
 
 **Tunnel is up but no traffic.** Check `listen_ip` really is this machine's
-address — a mismatch makes the raw socket bind succeed but receive nothing.
+address. A mismatch makes the raw socket bind succeed but receive nothing.
 `ip -4 addr show eth0` shows the truth. The tunnel warns about this at startup.
 
 **`operation not permitted` on start.** Raw sockets and TUN need root. Also
@@ -283,7 +283,7 @@ check the `tun` module is loaded: `modprobe tun`.
 **`transport read: protocol not available` / `send failed: ... peer
 unreachable`.** Expected while only one side is running. Your heartbeat reached
 the far end, nothing there was listening on that IP protocol, and its kernel
-answered with ICMP protocol-unreachable — which Linux hands back as
+answered with ICMP protocol-unreachable, which Linux hands back as
 `ENOPROTOOPT` on the next read. It is a statement about the peer, not about
 this end. Start the other side and it stops. If it persists once both are up,
 the two ends disagree about `ip_proto`, or something between them is dropping
@@ -298,9 +298,9 @@ protocol numbers. Try `ip_proto = 4`, `47`, or `94`, or switch the profile to
 
 **`address already in use`.** Something already holds that port. The shipped
 configs avoid every port backhaul uses, so this usually means you edited one
-onto a busy port — `ss -lntp | grep <port>` names the process.
+onto a busy port. `ss -lntp | grep <port>` names the process.
 
-**Peer shows down but traffic flows.** Only the heartbeat is failing — usually
+**Peer shows down but traffic flows.** Only the heartbeat is failing, usually
 because the two ends have different `heartbeat_timeout` values. Traffic is
 unaffected.
 
@@ -371,4 +371,4 @@ configs/                 drop-in replacements for your existing configs
 ## Licence
 
 [GPL-3.0](../LICENSE). Part of the [Sentinelle](..) stack, but independent of
-it — ipxtun will carry any traffic you point at it.
+it: ipxtun will carry any traffic you point at it.

@@ -102,7 +102,7 @@ jobs:
           files: clients/sentinelle/dist/*
           body: |
             Windows build of the Sentinelle client, 64-bit, with sing-box
-            already bundled — the first run needs nothing but your panel.
+            already bundled, so the first run needs nothing but your panel.
 
             `SentinelleSetup-*.exe` installs to Program Files and adds a
             Start menu entry. The `-portable.zip` unpacks and runs anywhere,

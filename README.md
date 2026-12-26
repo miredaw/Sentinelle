@@ -144,7 +144,7 @@ python3 -m venv venv && ./venv/bin/pip install -r requirements.txt
   secret, and take backups accordingly.
 - **Put TLS in front of the panel.** It ships plain HTTP on port 5000 and expects
   a reverse proxy. Credentials cross the network on every sign-in.
-- **`ipxtun` needs `CAP_NET_RAW` or root** — it writes raw IP packets. Its
+- **`ipxtun` needs `CAP_NET_RAW` or root**, because it writes raw IP packets. Its
   pre-shared key is the only thing authenticating a peer; generate a fresh one
   per deployment with `openssl rand -base64 32`.
 - The example configs in `ipxtun/configs/` use RFC 5737 documentation addresses
@@ -156,7 +156,7 @@ python3 -m venv venv && ./venv/bin/pip install -r requirements.txt
 ## Licence
 
 [GPL-3.0](LICENSE). If you distribute a modified version, the source has to go
-with it — including if you run a modified panel as a service for other people.
+with it, including if you run a modified panel as a service for other people.
 
 Third-party components keep their own licences:
 

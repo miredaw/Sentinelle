@@ -205,7 +205,7 @@ jobs:
         with:
           files: clients/sentinelle/dist/*
           body: |
-            Android build of the Sentinelle client, sideload flavour — installed
+            Android build of the Sentinelle client, sideload flavour, installed
             from the file rather than a store, and updates itself from your
             provider's panel.
 

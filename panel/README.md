@@ -17,30 +17,30 @@ Flask + SQLAlchemy  ·  SQLite  ·  React (one small build script)  ·  107 HTTP
 
 ## What it does
 
-**Users** — create accounts with a traffic quota, an expiry, a device limit and
+**Users:** create accounts with a traffic quota, an expiry, a device limit and
 a speed limit. Each gets a UUID for the Xray inbounds, a subscription URL, and a
 `pvb…` username and password for the client apps. You can restrict an account to
 the subscription link only, the app only, or allow both.
 
-**Inbounds** — VLESS, VMess, Trojan and Shadowsocks over TCP, WebSocket, gRPC,
+**Inbounds:** VLESS, VMess, Trojan and Shadowsocks over TCP, WebSocket, gRPC,
 HTTPUpgrade, XHTTP or mKCP, with REALITY or TLS. The panel writes the Xray config
 and reloads the core.
 
-**Subscriptions** — a `/sub/<token>` URL per user, base64 config list for VPN
+**Subscriptions:** a `/sub/<token>` URL per user, base64 config list for VPN
 clients and a rendered status page for browsers. The path, domain, scheme and
 port are configurable, and you can add relay hosts that serve the same
 subscription from another address.
 
-**Resellers and admins** — three tiers. A *superadmin* runs everything; an
+**Resellers and admins:** three tiers. A *superadmin* runs everything; an
 *admin* manages a set of resellers; a *reseller* manages only their own users,
 against a quota of accounts and traffic that you allocate. Resellers cannot see
 each other.
 
-**Servers and tunnels** — register other boxes and install forwarding between
+**Servers and tunnels:** register other boxes and install forwarding between
 them (backhaul, frp, gost, rathole, HAProxy, iptables). Useful when the machine
 users connect to is not the machine running Xray.
 
-**Client API** — `/api/client/*`, used by the Sentinelle apps for sign-in,
+**Client API:** `/api/client/*`, used by the Sentinelle apps for sign-in,
 config delivery, quota and device-limit enforcement.
 
 ---
@@ -99,7 +99,7 @@ sudo journalctl -u xray-panel -f
 
 ### Put TLS in front of it
 
-The panel serves plain HTTP and expects a reverse proxy. Do not skip this — the
+The panel serves plain HTTP and expects a reverse proxy. Do not skip this: the
 sign-in sends a password, and so does every client app.
 
 ```nginx
@@ -134,7 +134,7 @@ appears to be on 127.0.0.1.
    nothing connects.
 3. **Create an inbound.** VLESS + REALITY over TCP is the sensible default.
    For REALITY, the `dest` must be a TLS 1.3 site with a **small certificate
-   chain** — `www.cloudflare.com:443` works. `www.microsoft.com` does not: its
+   chain**. `www.cloudflare.com:443` works. `www.microsoft.com` does not: its
    chain is over 8 KB and overflows REALITY's handshake buffer, and no client
    can connect. This is the single most common way to get a config that looks
    correct and never works.
@@ -153,7 +153,7 @@ Environment variables:
 | `XRAY_BINARY` | `./bin/xray-linux-amd64` | path to the Xray executable |
 | `ADMIN_PASSWORD` | random | password of the first `admin`, used only when the database is created |
 
-Everything else lives in Settings and is stored in the database — server
+Everything else lives in Settings and is stored in the database: server
 address, subscription domain and path, backup schedule, branding.
 
 ---
@@ -192,8 +192,8 @@ Settings. To back it up yourself, the whole state is one file:
 sqlite3 instance/panel.db ".backup '/root/panel-$(date +%F).db'"
 ```
 
-Keep those somewhere private. The database holds VPN passwords in clear text —
-deliberately, so an operator can read a customer's password back to them — which
+Keep those somewhere private. The database holds VPN passwords in clear text,
+deliberately, so an operator can read a customer's password back to them. That
 also means a leaked backup is a leak of every account.
 
 ---
