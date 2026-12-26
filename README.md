@@ -60,7 +60,7 @@ One Flutter codebase, two very different cores, chosen because each platform
 has a different best answer:
 
 - **Android** — Xray, through a fork of `flutter_v2ray`, on top of `VpnService`.
-- **Windows** — sing-box, in either proxy mode or a full TUN tunnel.
+- **Windows, macOS, Linux** — sing-box, in either proxy mode or a full TUN tunnel.
 
 Sign in with a panel account, paste a subscription link, or paste raw
 `vless://` / `vmess://` / `trojan://` / `ss://` configs. All three can be used at
@@ -92,10 +92,10 @@ The fastest path to something working:
 # 1. Panel, on a VPS with a public IP
 cd panel
 python3 -m venv venv && ./venv/bin/pip install -r requirements.txt
-./venv/bin/python app.py          # → http://0.0.0.0:5000, admin / admin123
+./venv/bin/python app.py          # → http://0.0.0.0:5000, prints the first password
 ```
 
-Change that password before doing anything else. Then add an inbound, add a
+Sign in as `admin` with the password it printed. Then add an inbound, add a
 user, and either give them the subscription URL or build the client and sign in
 with the `pvb…` credentials the panel generated.
 
@@ -105,9 +105,8 @@ with the `pvb…` credentials the panel generated.
 
 Read these before running this anywhere real.
 
-- **The default login is `admin` / `admin123`.** It is created on first start so
-  you can get in. Change it immediately, and do not expose the panel on a public
-  port until you have.
+- **The first login is `admin` with a random password**, printed once when the
+  panel first starts. Set `ADMIN_PASSWORD` beforehand to choose your own.
 - **The panel stores VPN passwords in clear text**, deliberately: an operator has
   to be able to read a customer's password back to them. Treat the database as a
   secret, and take backups accordingly.
@@ -135,6 +134,8 @@ Third-party components keep their own licences:
 | [sing-box](https://github.com/SagerNet/sing-box) | GPL-3.0 | downloaded by the Windows client on first run |
 | [flutter_v2ray](https://github.com/blueboytm/flutter_v2ray) by Arshia Eihami | MIT | vendored and patched at `clients/sentinelle/packages/flutter_v2ray` |
 | [Natural Earth](https://www.naturalearthdata.com/) country outlines | public domain | the client's world map |
+| Earth photographs: NASA, [Solar System Scope](https://www.solarsystemscope.com/textures/) | CC BY 4.0 | `clients/sentinelle/assets/earth` |
+| Red Hat Display, Text and Mono | OFL-1.1 | `panel/static/vendor` |
 
 The `flutter_v2ray` fork is not upstream. It repaints the ongoing notification
 with live throughput, and adds `setConnectionMode` so switching between proxy
