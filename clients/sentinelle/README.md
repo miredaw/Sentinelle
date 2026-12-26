@@ -1,5 +1,7 @@
 # Sentinelle client
 
+<img src="../../docs/images/app-desktop.webp" alt="The desktop app, connected" width="100%">
+
 VPN client for Android, Windows, macOS and Linux, in one Flutter codebase.
 
 Sign into a [Sentinelle panel](../../panel), paste a subscription link from any

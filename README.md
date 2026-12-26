@@ -1,109 +1,141 @@
-# Sentinelle
+<div align="center">
 
-[![Licence: GPL-3.0](https://img.shields.io/badge/licence-GPL--3.0-blue.svg)](LICENSE)
-[![Android](https://img.shields.io/badge/Android-9%2B-3ddc84.svg)](clients/sentinelle)
-[![Windows](https://img.shields.io/badge/Windows-10%2F11-0078d4.svg)](clients/sentinelle)
-[![macOS](https://img.shields.io/badge/macOS-10.15%2B-000000.svg)](clients/sentinelle)
-[![Linux](https://img.shields.io/badge/Linux-x86--64-f0ad4e.svg)](clients/sentinelle)
+<img src="docs/images/hero.webp" alt="Sentinelle: the management panel, the desktop app and the phone app side by side" width="100%">
 
-A self-hosted VPN stack: a management panel, cross-platform clients, and a
-tunnel for getting traffic out of a filtered network.
+<br><br>
 
-The three parts are usable separately. Run the panel and hand your users the
-apps, use the apps against someone else's panel, or run `ipxtun` on its own to
-carry any traffic at all between two servers.
+[![Release](https://img.shields.io/github/v/release/miredaw/Sentinelle?style=flat-square&color=3fd6b8&labelColor=0b1517)](https://github.com/miredaw/Sentinelle/releases/latest)
+[![Android](https://img.shields.io/github/actions/workflow/status/miredaw/Sentinelle/android.yml?style=flat-square&label=android&labelColor=0b1517)](https://github.com/miredaw/Sentinelle/actions/workflows/android.yml)
+[![Windows](https://img.shields.io/github/actions/workflow/status/miredaw/Sentinelle/windows.yml?style=flat-square&label=windows&labelColor=0b1517)](https://github.com/miredaw/Sentinelle/actions/workflows/windows.yml)
+[![macOS](https://img.shields.io/github/actions/workflow/status/miredaw/Sentinelle/macos.yml?style=flat-square&label=macos&labelColor=0b1517)](https://github.com/miredaw/Sentinelle/actions/workflows/macos.yml)
+[![Linux](https://img.shields.io/github/actions/workflow/status/miredaw/Sentinelle/linux.yml?style=flat-square&label=linux&labelColor=0b1517)](https://github.com/miredaw/Sentinelle/actions/workflows/linux.yml)
+[![Licence](https://img.shields.io/badge/licence-GPL--3.0-3fd6b8?style=flat-square&labelColor=0b1517)](LICENSE)
 
-```
-┌──────────────┐   VLESS / VMess / Trojan / Shadowsocks   ┌──────────────┐
-│   clients    │ ◄──────────────────────────────────────► │  Xray on the │
-│ mobile · desk│                                          │  panel host  │
-└──────┬───────┘                                          └──────┬───────┘
-       │  sign in, fetch configs, report device count            │
-       ▼                                                         │
-┌──────────────┐                                                 │
-│    panel     │ ── generates the Xray config, tracks quota ─────┘
-│ Flask + React│
-└──────────────┘
+**[Download the apps](https://sentinelle.mireda.app)** &nbsp;·&nbsp;
+**[Install the panel](#run-your-own)** &nbsp;·&nbsp;
+**[All releases](https://github.com/miredaw/Sentinelle/releases)**
 
-                     ipxtun (optional, separate)
-        server A  ◄────── raw IP / ICMP tunnel ──────►  server B
-        in a filtered network                          outside it
-```
+</div>
 
-| Project | What it is | Language |
+<br>
+
+Sentinelle is a self-hosted VPN in three parts: a **panel** that runs the service,
+**apps** for the people who use it, and **ipxtun**, a tunnel for getting traffic
+out of a filtered network. Each part also works without the other two.
+
+| | What it is | Built with |
 |---|---|---|
-| [`panel/`](panel) | Web panel: users, inbounds, quotas, subscriptions, resellers | Python (Flask) + React |
-| [`clients/sentinelle/`](clients/sentinelle) | VPN client for Android, Windows, macOS and Linux | Dart (Flutter) |
-| [`ipxtun/`](ipxtun) | Encrypted tunnel over raw IP or ICMP, for filtered networks | Go |
+| [**Panel**](panel) | Users, inbounds, quotas, subscriptions and resellers | Python, React |
+| [**Apps**](clients/sentinelle) | Android, Windows, macOS and Linux | Flutter |
+| [**ipxtun**](ipxtun) | Encrypted tunnel over raw IP or ICMP | Go |
 
----
+<br>
 
-## What each part does
+## The app
 
-### Panel
+<img src="docs/images/app-desktop.webp" alt="Desktop app connected from France to Tokyo, with the route drawn over a photographic Earth" width="100%">
 
-Creates and manages VPN users. Generates the Xray configuration from what you
-set up in the UI, restarts the core when it changes, and tracks per-user traffic
-against a quota. Users get either a subscription URL, an app login, or both.
+The home page is the real Earth, day and night, with your route drawn on it. The
+address and country it shows are measured through the tunnel, so you see where
+you actually come out.
 
-Also manages **resellers** and **admins**: a reseller sells accounts from your
-capacity without seeing anyone else's, and an admin manages a group of
-resellers. That is what makes it usable as a business rather than a personal
-tool.
+<table>
+<tr>
+<td width="50%"><img src="docs/images/app-locations.webp" alt="Locations page: a list with live latency beside a world map"></td>
+<td width="50%"><img src="docs/images/app-socks5.webp" alt="SOCKS5 page: four local ports, each coming out in a different country"></td>
+</tr>
+<tr>
+<td valign="top"><b>Every location, with live latency.</b> Panel accounts, subscription links and pasted configs share one list.</td>
+<td valign="top"><b>Several exits at once.</b> Each local SOCKS5 port has a country of its own, separate from the main connection.</td>
+</tr>
+</table>
 
-Installs and updates Xray itself, and can install a handful of tunnel tools
-(backhaul, frp, gost, rathole) on a second server for forwarding.
+- **Kill switch and leak guards** for DNS, IPv6, WebRTC, LAN and time zone. The app
+  tests each one and tells you which are holding.
+- **Split tunnelling**, and on desktop a separate exit for each program.
+- **Ad and tracker blocking** built in.
+- **Signed updates.** Windows downloads a new version in the background, checks its
+  signature and leaves you one button.
+- **VLESS, VMess, Trojan and Shadowsocks**, with REALITY or TLS.
 
-### Clients
+<img src="docs/images/app-phone.webp" alt="Android app: ready to connect, connected to Istanbul, and the locations page" width="100%">
 
-One Flutter codebase, two very different cores, chosen because each platform
-has a different best answer:
+<br>
 
-- **Android** — Xray, through a fork of `flutter_v2ray`, on top of `VpnService`.
-- **Windows, macOS, Linux** — sing-box, in either proxy mode or a full TUN tunnel.
+## The panel
 
-Sign in with a panel account, paste a subscription link, or paste raw
-`vless://` / `vmess://` / `trojan://` / `ss://` configs. All three can be used at
-once and appear in one list.
+<img src="docs/images/panel-dashboard.webp" alt="Panel dashboard: a route map with latency to every exit, people online, traffic and server load" width="100%">
 
-### ipxtun
+<table>
+<tr>
+<td width="50%"><img src="docs/images/panel-users.webp" alt="Users page with data used, expiry, devices and one user's details"></td>
+<td width="50%"><img src="docs/images/panel-inbounds.webp" alt="Inbounds grouped by the country websites see"></td>
+</tr>
+<tr>
+<td valign="top"><b>Users.</b> Data quota, expiry, device and speed limits. Each person gets a link, an app login, or both.</td>
+<td valign="top"><b>Inbounds.</b> Sorted by where they come out, with every hop on the way.</td>
+</tr>
+<tr>
+<td><img src="docs/images/panel-traffic.webp" alt="Traffic page with a 24 hour chart and top users"></td>
+<td><img src="docs/images/panel-light.webp" alt="The same dashboard in the light theme"></td>
+</tr>
+<tr>
+<td valign="top"><b>Traffic.</b> For the whole server and for each user.</td>
+<td valign="top"><b>Light and dark.</b> Nothing loads from a CDN, so it opens on filtered networks too.</td>
+</tr>
+</table>
 
-A tunnel between two servers that does not use TCP or UDP ports at all. It
-encapsulates traffic in raw IP packets with a chosen protocol number, or inside
-ICMP echo replies, which tends to survive filtering that blocks everything else.
-AES-256-GCM with a pre-shared key, a TUN device on each end, and port forwarding
-on top.
+- **Resellers and admins.** A reseller sells from the capacity you give them and never
+  sees anyone else's customers.
+- **Xray, handled.** The panel installs it, writes its config and restarts it when
+  something changes.
+- **Tunnels between servers** with backhaul, frp, gost, rathole, HAProxy or iptables.
 
-Independent of the rest of the stack — it will carry any traffic you point at it.
+<sub>The people, addresses and numbers in these pictures are made up.</sub>
 
----
+<br>
 
-## Getting started
+## ipxtun
 
-Each project has its own README with real instructions:
+A tunnel between two Linux servers that needs no TCP or UDP port. It carries
+traffic in raw IP packets or ICMP echo replies, encrypted with AES-256-GCM, and
+forwards ports over the top. It has no dependencies and no licence server.
+[Read how to set it up](ipxtun/README.md).
 
-- **[panel/README.md](panel/README.md)** — install on a VPS, first login, creating users
-- **[clients/sentinelle/README.md](clients/sentinelle/README.md)** — building the Android APK and the desktop clients
-- **[ipxtun/README.md](ipxtun/README.md)** — configuration and deployment
+```mermaid
+flowchart LR
+    A["Apps<br/>phone and desktop"] -->|"VLESS · VMess · Trojan · Shadowsocks"| X["Xray"]
+    A -.->|"sign in, configs, quota"| P["Panel"]
+    P -->|"writes config, counts traffic"| X
+    R["Server in a filtered network"] <==>|"ipxtun, optional"| X
+    A -->|"when the direct way is blocked"| R
+    X --> W(("Internet"))
+```
 
-The fastest path to something working:
+<br>
+
+## Run your own
+
+On a Linux server with a public IP and Python 3.10 or newer:
 
 ```bash
-# 1. Panel, on a VPS with a public IP
-cd panel
+git clone https://github.com/miredaw/Sentinelle.git
+cd Sentinelle/panel
 python3 -m venv venv && ./venv/bin/pip install -r requirements.txt
-./venv/bin/python app.py          # → http://0.0.0.0:5000, prints the first password
+./venv/bin/python app.py
 ```
 
-Sign in as `admin` with the password it printed. Then add an inbound, add a
-user, and either give them the subscription URL or build the client and sign in
-with the `pvb…` credentials the panel generated.
+1. Open `http://your-server:5000` and sign in as `admin` with the password it printed.
+2. Add an inbound. VLESS with REALITY is a good first one.
+3. Add a user, then give them the link or the app login.
 
----
+| Guide | |
+|---|---|
+| [Panel](panel/README.md) | Service, TLS, settings and backups |
+| [Apps](clients/sentinelle/README.md) | Building for each system, signing, how it works |
+| [ipxtun](ipxtun/README.md) | Profiles, keys and deployment |
 
-## Security notes
-
-Read these before running this anywhere real.
+### Before you open it to anyone
 
 - **The first login is `admin` with a random password**, printed once when the
   panel first starts. Set `ADMIN_PASSWORD` beforehand to choose your own.
@@ -119,7 +151,7 @@ Read these before running this anywhere real.
   (`203.0.113.x`, `198.51.100.x`) and placeholder keys. They will not work until
   you put your own values in.
 
----
+<br>
 
 ## Licence
 
@@ -142,7 +174,9 @@ with live throughput, and adds `setConnectionMode` so switching between proxy
 and tunnel modes stops the previous service first. Both changes are described
 in the client README.
 
----
+<br>
 
-<sub>Source: <https://github.com/miredaw/Sentinelle> ·
-Site: <https://sentinelle.mireda.app></sub>
+<div align="center">
+<img src="docs/images/logo.webp" alt="" width="56"><br>
+<sub><a href="https://sentinelle.mireda.app">sentinelle.mireda.app</a></sub>
+</div>

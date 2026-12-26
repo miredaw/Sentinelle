@@ -1,5 +1,7 @@
 # Sentinelle Panel
 
+<img src="../docs/images/panel-dashboard.webp" alt="The panel dashboard" width="100%">
+
 Web panel for running an Xray-based VPN service: users, inbounds, quotas,
 subscriptions, and a reseller hierarchy so other people can sell from your
 capacity without seeing each other's customers.
